@@ -8,5 +8,5 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. The dev server proxies `/api/orders` to order-service (8081), `/api/products` to
-inventory-service (8082) and `/api/wallets` to payment-service (8083), so all three must be running.
+Open http://localhost:5173. The dev server proxies `/api/orders` to market-service (8081), `/api/products` to
+item-service (8082) and `/api/wallets` to wallet-service (8083), so all three must be running.

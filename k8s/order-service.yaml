@@ -1,8 +1,8 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: order-service
-  namespace: checkout
+  name: market-service
+  namespace: loot
 spec:
   replicas: 2
   strategy:
@@ -12,11 +12,11 @@ spec:
       maxUnavailable: 1
   selector:
     matchLabels:
-      app: order-service
+      app: market-service
   template:
     metadata:
       labels:
-        app: order-service
+        app: market-service
     spec:
       initContainers:
         - name: wait-for-dependencies
@@ -24,13 +24,13 @@ spec:
           command: ["sh", "-c", "until nc -z postgres 5432 && nc -z kafka 9092; do sleep 2; done"]
       containers:
         - name: app
-          image: checkout/order-service:dev
+          image: checkout/market-service:dev
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8081
           env:
             - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://postgres:5432/orders_db
+              value: jdbc:postgresql://postgres:5432/market_db
             - name: KAFKA_BOOTSTRAP
               value: kafka:9092
             - name: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
@@ -55,10 +55,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: order-service
-  namespace: checkout
+  name: market-service
+  namespace: loot
 spec:
   selector:
-    app: order-service
+    app: market-service
   ports:
     - port: 8081

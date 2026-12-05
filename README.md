@@ -1,4 +1,7 @@
-# checkout-saga
+# loot-exchange
+
+> Being rebuilt from `checkout-saga` into a game item marketplace (order book, escrow, anti-duping). The
+> checkout saga below is the core it is built on.
 
 Order checkout across three Spring Boot services (Order, Inventory, Payment), kept consistent with an orchestrated
 saga over Kafka instead of a distributed transaction. Work in progress.
@@ -12,10 +15,10 @@ Testcontainers, Micrometer + Prometheus, k6, GitHub Actions.
 
 ```mermaid
 flowchart LR
-    UI[React UI / k6] -->|POST /orders| O[order-service<br/>saga orchestrator]
-    O --- ODB[(orders_db<br/>orders, order_events,<br/>outbox, inbox)]
-    I[inventory-service] --- IDB[(inventory_db<br/>products, reservations,<br/>outbox, inbox)]
-    P[payment-service] --- PDB[(payment_db<br/>wallets, payments,<br/>outbox, inbox)]
+    UI[React UI / k6] -->|POST /orders| O[market-service<br/>saga orchestrator]
+    O --- ODB[(market_db<br/>orders, order_events,<br/>outbox, inbox)]
+    I[item-service] --- IDB[(item_db<br/>products, reservations,<br/>outbox, inbox)]
+    P[wallet-service] --- PDB[(wallet_db<br/>wallets, payments,<br/>outbox, inbox)]
     O -->|inventory.commands| K{{Kafka}}
     O -->|payment.commands| K
     K -->|inventory.commands| I
@@ -34,9 +37,9 @@ so a redelivered message is skipped.
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant O as order-service
-    participant I as inventory-service
-    participant P as payment-service
+    participant O as market-service
+    participant I as item-service
+    participant P as wallet-service
     C->>O: POST /orders (Idempotency-Key)
     O->>O: insert order PENDING + ReserveStock in outbox (1 tx)
     O-->>C: 201 Created
@@ -54,9 +57,9 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant O as order-service
-    participant I as inventory-service
-    participant P as payment-service
+    participant O as market-service
+    participant I as item-service
+    participant P as wallet-service
     O->>I: ReserveStock
     I->>O: StockReserved
     O->>P: ChargePayment
@@ -74,11 +77,11 @@ sequenceDiagram
 
 | Module | Port | What it does |
 | --- | --- | --- |
-| `checkout-contracts` | - | Kafka message records (sealed interfaces) and topic names |
-| `checkout-messaging` | - | Transactional outbox + relay, inbox (processed-message table) for idempotent consumers |
-| `order-service` | 8081 | Idempotent `POST /orders`; runs the checkout saga; `GET /orders/{id}/events` shows its timeline |
-| `inventory-service` | 8082 | Reserves / releases stock with row locks; `PUT /products/{id}` to set stock |
-| `payment-service` | 8083 | Charges / refunds a wallet; `PUT /wallets/{customerId}` to set balance |
+| `loot-contracts` | - | Kafka message records (sealed interfaces) and topic names |
+| `loot-messaging` | - | Transactional outbox + relay, inbox (processed-message table) for idempotent consumers |
+| `market-service` | 8081 | Idempotent `POST /orders`; runs the checkout saga; `GET /orders/{id}/events` shows its timeline |
+| `item-service` | 8082 | Reserves / releases stock with row locks; `PUT /products/{id}` to set stock |
+| `wallet-service` | 8083 | Charges / refunds a wallet; `PUT /wallets/{customerId}` to set balance |
 | `ui` | 5173 | React + TypeScript page: seed demo data, place orders, live saga timeline |
 | `loadtest` | - | k6 load test, chaos runner, cross-database invariant checker |
 | `k8s` | - | Dockerfile + manifests to run everything on a local kind cluster |
@@ -87,9 +90,9 @@ sequenceDiagram
 
 | Part | State |
 | --- | --- |
-| order-service: `POST /orders` (idempotent), `GET /orders/{id}` | done |
-| Kafka, outbox, inbox, inventory-service, payment-service | done |
-| Saga in order-service, compensations, timeouts with backoff, dead-letter topics | done |
+| market-service: `POST /orders` (idempotent), `GET /orders/{id}` | done |
+| Kafka, outbox, inbox, item-service, wallet-service | done |
+| Saga in market-service, compensations, timeouts with backoff, dead-letter topics | done |
 | Metrics, k6 load test, chaos test with invariant checker, GitHub Actions CI | done |
 | React UI, Docker images, Kubernetes (kind) | done |
 
@@ -116,7 +119,7 @@ CANCELLED <--all acks--- CANCELLING  (ReleaseStock, plus RefundPayment if paymen
 - Messages that fail 3 times, or are not valid JSON, go to `<topic>.DLT`.
 
 Payment-service outage, run on compose (`saga.step-timeout=8s`): the order timed out while waiting for payment,
-stock was released at once, the refund was retried until payment-service came back, then the late charge and the
+stock was released at once, the refund was retried until wallet-service came back, then the late charge and the
 refund were both applied and the order ended `CANCELLED` with stock and wallet back to their starting values.
 
 ## Results
@@ -138,7 +141,7 @@ What the runs changed:
 - Virtual threads vs a 200-thread Tomcat pool at 400 orders/s: p99 415 ms vs 812 ms, p95 174 ms vs 460 ms.
 - Kafka `session.timeout.ms` 45s -> 10s: after a `kill -9`, the partitions of the dead consumer were reassigned 35s
   sooner; stock-step timeouts in the chaos run fell from 2,995 to 466.
-- Outbox relay drains full batches in a loop, listeners run 3 consumers (one per partition), and order-service's
+- Outbox relay drains full batches in a loop, listeners run 3 consumers (one per partition), and market-service's
   Hikari pool went 10 -> 30 after `hikaricp_connections_pending` showed 217 requests waiting for a connection.
 - Above ~250 orders/s the bottleneck is the single shared Postgres on the laptop: inventory processed 150-200
   messages/s while orders were being inserted at 400/s, and 500/s once the inserts stopped.
@@ -156,9 +159,9 @@ VIRTUAL_THREADS=false RATE=400 DURATION=30s ./loadtest/run.sh
 ```bash
 docker compose up -d --wait
 ./mvnw -q -DskipTests install
-./mvnw -pl order-service spring-boot:run
-./mvnw -pl inventory-service spring-boot:run
-./mvnw -pl payment-service spring-boot:run
+./mvnw -pl market-service spring-boot:run
+./mvnw -pl item-service spring-boot:run
+./mvnw -pl wallet-service spring-boot:run
 ```
 
 Run each service in its own terminal.
@@ -188,11 +191,11 @@ out-of-stock `demo-p3`, and click an order to see its saga timeline.
 
 ```bash
 ./k8s/up.sh
-kubectl -n checkout port-forward svc/order-service 8081:8081
+kubectl -n loot port-forward svc/market-service 8081:8081
 ```
 
 `up.sh` builds the jars and one image per service, creates a kind cluster named `checkout`, loads the images and
-applies `k8s/` (Postgres StatefulSet, Kafka, order-service and inventory-service with 2 replicas each, payment-service
+applies `k8s/` (Postgres StatefulSet, Kafka, market-service and item-service with 2 replicas each, wallet-service
 with 1). Readiness and liveness probes use Spring Boot's `/actuator/health/readiness` and `/liveness`. Delete with
 `kind delete cluster --name checkout`.
 

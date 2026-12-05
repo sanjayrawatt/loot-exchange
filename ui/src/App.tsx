@@ -79,7 +79,7 @@ function OrderForm({ onPlaced }: { onPlaced: (id: string) => void }) {
       setMessage(`Order placed: ${order.id.slice(0, 8)}`)
       onPlaced(order.id)
     } catch (err) {
-      setMessage(err instanceof ApiError ? err.message : 'Could not reach order-service.')
+      setMessage(err instanceof ApiError ? err.message : 'Could not reach market-service.')
     } finally {
       setBusy(false)
     }

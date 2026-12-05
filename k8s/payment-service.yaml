@@ -1,8 +1,8 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: payment-service
-  namespace: checkout
+  name: wallet-service
+  namespace: loot
 spec:
   replicas: 1
   strategy:
@@ -12,11 +12,11 @@ spec:
       maxUnavailable: 1
   selector:
     matchLabels:
-      app: payment-service
+      app: wallet-service
   template:
     metadata:
       labels:
-        app: payment-service
+        app: wallet-service
     spec:
       initContainers:
         - name: wait-for-dependencies
@@ -24,13 +24,13 @@ spec:
           command: ["sh", "-c", "until nc -z postgres 5432 && nc -z kafka 9092; do sleep 2; done"]
       containers:
         - name: app
-          image: checkout/payment-service:dev
+          image: checkout/wallet-service:dev
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8083
           env:
             - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://postgres:5432/payment_db
+              value: jdbc:postgresql://postgres:5432/wallet_db
             - name: KAFKA_BOOTSTRAP
               value: kafka:9092
             - name: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
@@ -55,10 +55,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: payment-service
-  namespace: checkout
+  name: wallet-service
+  namespace: loot
 spec:
   selector:
-    app: payment-service
+    app: wallet-service
   ports:
     - port: 8083

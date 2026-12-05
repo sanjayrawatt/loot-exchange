@@ -2,7 +2,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: db-credentials
-  namespace: checkout
+  namespace: loot
 type: Opaque
 stringData:
   DB_USER: checkout
@@ -12,18 +12,18 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: postgres-init
-  namespace: checkout
+  namespace: loot
 data:
   init.sql: |
-    CREATE DATABASE orders_db;
-    CREATE DATABASE inventory_db;
-    CREATE DATABASE payment_db;
+    CREATE DATABASE market_db;
+    CREATE DATABASE item_db;
+    CREATE DATABASE wallet_db;
 ---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: postgres
-  namespace: checkout
+  namespace: loot
 spec:
   serviceName: postgres
   replicas: 1
@@ -79,7 +79,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: postgres
-  namespace: checkout
+  namespace: loot
 spec:
   selector:
     app: postgres

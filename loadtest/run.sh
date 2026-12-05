@@ -7,7 +7,7 @@ RATE="${RATE:-100}"
 DURATION="${DURATION:-60s}"
 CHAOS="${CHAOS:-0}"
 VIRTUAL_THREADS="${VIRTUAL_THREADS:-true}"
-LOGS="${LOGS:-/tmp/checkout-loadtest}"
+LOGS="${LOGS:-/tmp/loot-loadtest}"
 JVM="-Xmx384m"
 mkdir -p "$LOGS"
 
@@ -30,7 +30,7 @@ wait_up() {
 kill_service() { pkill -9 -f "$(jar "$1")" 2>/dev/null || true; }
 
 stop_all() {
-  for s in order-service inventory-service payment-service; do kill_service "$s"; done
+  for s in market-service item-service wallet-service; do kill_service "$s"; done
   wait 2>/dev/null || true
 }
 trap stop_all EXIT
@@ -39,7 +39,7 @@ trap stop_all EXIT
 docker compose down -v >/dev/null 2>&1
 docker compose up -d --wait >/dev/null
 
-start order-service; start inventory-service; start payment-service
+start market-service; start item-service; start wallet-service
 wait_up 8081; wait_up 8082; wait_up 8083
 python3 loadtest/checkout_check.py seed
 docker run --rm -v "$PWD/loadtest:/scripts" -e RATE=20 -e DURATION=10s -e RUN_ID=warmup \
@@ -50,12 +50,12 @@ docker run --rm -v "$PWD/loadtest:/scripts" -e RATE="$RATE" -e DURATION="$DURATI
 K6=$!
 
 if [ "$CHAOS" = "1" ]; then
-  sleep 15; echo "chaos: kill -9 payment-service";   kill_service payment-service
-  sleep 40; echo "chaos: start payment-service";     start payment-service
-  sleep 5;  echo "chaos: kill -9 inventory-service"; kill_service inventory-service
-  sleep 10; echo "chaos: start inventory-service";   start inventory-service
-  sleep 5;  echo "chaos: kill -9 order-service";     kill_service order-service
-  sleep 5;  echo "chaos: start order-service";       start order-service
+  sleep 15; echo "chaos: kill -9 wallet-service";   kill_service wallet-service
+  sleep 40; echo "chaos: start wallet-service";     start wallet-service
+  sleep 5;  echo "chaos: kill -9 item-service"; kill_service item-service
+  sleep 10; echo "chaos: start item-service";   start item-service
+  sleep 5;  echo "chaos: kill -9 market-service";     kill_service market-service
+  sleep 5;  echo "chaos: start market-service";       start market-service
 fi
 
 wait $K6 || true

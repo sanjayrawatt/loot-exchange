@@ -4,6 +4,6 @@ resources:
   - namespace.yaml
   - postgres.yaml
   - kafka.yaml
-  - order-service.yaml
-  - inventory-service.yaml
-  - payment-service.yaml
+  - market-service.yaml
+  - item-service.yaml
+  - wallet-service.yaml
