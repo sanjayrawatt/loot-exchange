@@ -3,7 +3,8 @@
 Order checkout across three Spring Boot services (Order, Inventory, Payment), kept consistent with an orchestrated
 saga over Kafka instead of a distributed transaction. Work in progress.
 
-Stack: Java 25, Spring Boot 4.2, Apache Kafka 4.4 (KRaft), PostgreSQL 16, Flyway, JUnit 6, Testcontainers.
+Stack: Java 25 (virtual threads), Spring Boot 4.2, Apache Kafka 4.4 (KRaft), PostgreSQL 16, Flyway, JUnit 6,
+Testcontainers, Micrometer + Prometheus, k6, GitHub Actions.
 
 ## Modules
 
@@ -22,7 +23,8 @@ Stack: Java 25, Spring Boot 4.2, Apache Kafka 4.4 (KRaft), PostgreSQL 16, Flyway
 | order-service: `POST /orders` (idempotent), `GET /orders/{id}` | done |
 | Kafka, outbox, inbox, inventory-service, payment-service | done |
 | Saga in order-service, compensations, timeouts with backoff, dead-letter topics | done |
-| Load + chaos tests, CI, Kubernetes, UI | planned |
+| Metrics, k6 load test, chaos test with invariant checker, GitHub Actions CI | done |
+| Kubernetes (kind), UI | planned |
 
 ## The saga
 
@@ -49,6 +51,38 @@ CANCELLED <--all acks--- CANCELLING  (ReleaseStock, plus RefundPayment if paymen
 Payment-service outage, run on compose (`saga.step-timeout=8s`): the order timed out while waiting for payment,
 stock was released at once, the refund was retried until payment-service came back, then the late charge and the
 refund were both applied and the order ended `CANCELLED` with stock and wallet back to their starting values.
+
+## Results
+
+Measured on one MacBook Air M2 (8 GB) running everything at once: 3 services (`-Xmx384m`), Postgres, Kafka and k6.
+`loadtest/checkout_check.py` checks every run across the three databases: every order ends `CONFIRMED` or
+`CANCELLED`, a confirmed order has reserved stock and a charge for its exact total, a cancelled one holds neither,
+`available + reserved` equals the seeded stock for every product, and `balance + charged` equals the seeded balance
+for every wallet.
+
+| Run | Orders | HTTP p99 | Saga p50 / p99 (confirmed) | Invariants |
+| --- | --- | --- | --- | --- |
+| 200 orders/s for 60s | 12,202 | 279 ms | 1.4 s / 3.7 s | pass |
+| 300 orders/s for 60s | 18,203 | 174 ms | 11.4 s / 13.5 s (saga queue builds up) | pass |
+| 200 orders/s for 120s, `kill -9` payment (40s), inventory (10s), order (5s) | 21,283 | 530 ms | - | pass, 0 double charges, 0 stuck orders |
+
+What the runs changed:
+
+- Virtual threads vs a 200-thread Tomcat pool at 400 orders/s: p99 415 ms vs 812 ms, p95 174 ms vs 460 ms.
+- Kafka `session.timeout.ms` 45s -> 10s: after a `kill -9`, the partitions of the dead consumer were reassigned 35s
+  sooner; stock-step timeouts in the chaos run fell from 2,995 to 466.
+- Outbox relay drains full batches in a loop, listeners run 3 consumers (one per partition), and order-service's
+  Hikari pool went 10 -> 30 after `hikaricp_connections_pending` showed 217 requests waiting for a connection.
+- Above ~250 orders/s the bottleneck is the single shared Postgres on the laptop: inventory processed 150-200
+  messages/s while orders were being inserted at 400/s, and 500/s once the inserts stopped.
+
+Reproduce:
+
+```bash
+RATE=200 DURATION=60s ./loadtest/run.sh
+CHAOS=1 RATE=200 DURATION=120s ./loadtest/run.sh
+VIRTUAL_THREADS=false RATE=400 DURATION=30s ./loadtest/run.sh
+```
 
 ## Run locally
 
