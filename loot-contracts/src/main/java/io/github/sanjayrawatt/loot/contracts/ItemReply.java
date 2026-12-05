@@ -17,9 +17,9 @@ public sealed interface ItemReply extends Message {
 
     record ItemEscrowed(UUID messageId, UUID sagaId, UUID itemId, String itemType) implements ItemReply {}
 
-    record EscrowRejected(UUID messageId, UUID sagaId, String reason) implements ItemReply {}
+    record EscrowRejected(UUID messageId, UUID sagaId, UUID itemId, String reason) implements ItemReply {}
 
-    record EscrowReleased(UUID messageId, UUID sagaId) implements ItemReply {}
+    record EscrowReleased(UUID messageId, UUID sagaId, UUID itemId) implements ItemReply {}
 
     record ItemTransferred(UUID messageId, UUID sagaId) implements ItemReply {}
 

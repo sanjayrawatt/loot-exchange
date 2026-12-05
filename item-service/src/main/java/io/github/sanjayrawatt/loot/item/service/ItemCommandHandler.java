@@ -62,21 +62,21 @@ public class ItemCommandHandler {
     private ItemReply escrow(EscrowItem command) {
         UUID sagaId = command.sagaId();
         if (tombstones.existsById(sagaId)) {
-            return rejectEscrow(sagaId, "listing already cancelled");
+            return rejectEscrow(sagaId, command.itemId(), "listing already cancelled");
         }
         Optional<Item> found = items.lockById(command.itemId());
         if (found.isEmpty()) {
-            return rejectEscrow(sagaId, "unknown item");
+            return rejectEscrow(sagaId, command.itemId(), "unknown item");
         }
         Item item = found.get();
         if (item.isEscrowedFor(sagaId)) {
             return new ItemEscrowed(UUID.randomUUID(), sagaId, item.getItemId(), item.getTypeId());
         }
         if (!item.getOwnerId().equals(command.ownerId())) {
-            return rejectEscrow(sagaId, "not the owner");
+            return rejectEscrow(sagaId, command.itemId(), "not the owner");
         }
         if (item.getState() != ItemState.OWNED) {
-            return rejectEscrow(sagaId, "item already listed");
+            return rejectEscrow(sagaId, command.itemId(), "item already listed");
         }
         item.escrow(sagaId);
         return new ItemEscrowed(UUID.randomUUID(), sagaId, item.getItemId(), item.getTypeId());
@@ -90,7 +90,7 @@ public class ItemCommandHandler {
         } else {
             tombstones.insertIfAbsent(sagaId, clock.instant());
         }
-        return new EscrowReleased(UUID.randomUUID(), sagaId);
+        return new EscrowReleased(UUID.randomUUID(), sagaId, command.itemId());
     }
 
     private ItemReply transfer(TransferItem command) {
@@ -112,7 +112,7 @@ public class ItemCommandHandler {
         return new ItemTransferred(UUID.randomUUID(), tradeId);
     }
 
-    private static ItemReply rejectEscrow(UUID sagaId, String reason) {
-        return new EscrowRejected(UUID.randomUUID(), sagaId, reason);
+    private static ItemReply rejectEscrow(UUID sagaId, UUID itemId, String reason) {
+        return new EscrowRejected(UUID.randomUUID(), sagaId, itemId, reason);
     }
 }
