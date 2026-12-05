@@ -33,9 +33,10 @@ spring:
 server:
   port: 8081
 
-saga:
+market:
   step-timeout: 30s
-  compensation-retry: 10s
+  retry-base: 10s
+  fee-bps: 500
   deadline-scan-interval: 1s
 
 outbox:

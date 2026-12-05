@@ -1,8 +1,8 @@
 package io.github.sanjayrawatt.loot.market.api;
 
-import io.github.sanjayrawatt.loot.market.domain.InvalidOrderException;
-import io.github.sanjayrawatt.loot.market.service.IdempotencyKeyReusedException;
-import io.github.sanjayrawatt.loot.market.service.OrderNotFoundException;
+import io.github.sanjayrawatt.loot.market.idempotency.IdempotencyKeyReusedException;
+import io.github.sanjayrawatt.loot.market.service.ConflictException;
+import io.github.sanjayrawatt.loot.market.service.NotFoundException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -12,18 +12,18 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @RestControllerAdvice
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
-    @ExceptionHandler(OrderNotFoundException.class)
-    ProblemDetail notFound(OrderNotFoundException e) {
+    @ExceptionHandler(NotFoundException.class)
+    ProblemDetail notFound(NotFoundException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+    }
+
+    @ExceptionHandler(ConflictException.class)
+    ProblemDetail conflict(ConflictException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 
     @ExceptionHandler(IdempotencyKeyReusedException.class)
     ProblemDetail keyReused(IdempotencyKeyReusedException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
-    }
-
-    @ExceptionHandler(InvalidOrderException.class)
-    ProblemDetail invalidOrder(InvalidOrderException e) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
     }
 }
