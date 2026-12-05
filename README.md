@@ -1,7 +1,41 @@
 # loot-exchange
 
-> Being rebuilt from `checkout-saga` into a game item marketplace (order book, escrow, anti-duping). The
-> checkout saga below is the core it is built on.
+> Being rebuilt from `checkout-saga` into a game item marketplace. Done so far: unique items with escrow
+> (item-service), coin holds with a market fee and a ledger (wallet-service), listings, buy orders, price-time
+> matching and the settlement saga (market-service). The UI, `loadtest/` and the numbers below still describe the
+> earlier checkout flow and are being reworked. Quick try: see "Marketplace API" below.
+
+## Marketplace API (current)
+
+```bash
+docker compose up -d --wait && ./mvnw -q -DskipTests install
+./mvnw -pl market-service spring-boot:run   # 8081
+./mvnw -pl item-service spring-boot:run     # 8082
+./mvnw -pl wallet-service spring-boot:run   # 8083
+
+curl -X PUT localhost:8082/item-types/dragon-blade -H 'Content-Type: application/json' \
+  -d '{"name":"Dragon Blade","rarity":"LEGENDARY"}'
+curl -X POST localhost:8082/items -H 'Content-Type: application/json' -d '{"typeId":"dragon-blade","ownerId":"alice"}'
+curl -X PUT localhost:8083/wallets/bob -H 'Content-Type: application/json' -d '{"available":10000}'
+curl -X POST localhost:8081/listings -H 'Content-Type: application/json' -H 'Idempotency-Key: l1' \
+  -d '{"sellerId":"alice","itemId":"<itemId>","price":4000}'
+curl -X POST localhost:8081/buy-orders -H 'Content-Type: application/json' -H 'Idempotency-Key: b1' \
+  -d '{"buyerId":"bob","itemType":"dragon-blade","maxPrice":5000}'
+curl localhost:8081/trades
+```
+
+The trade settles at 4000 (the resting listing's price): bob pays 4000 and gets 1000 of his hold back, alice gets
+3800, the `market-fees` wallet gets 200, and the item's history shows `alice -> bob`.
+
+How it stays correct:
+
+- Try / Confirm / Cancel: a listing puts the item in escrow and a buy order puts coins on hold before either can
+  reach the book, so settlement (transfer item, capture hold) cannot fail for business reasons; it is retried with
+  backoff until both services confirm.
+- Matching takes a Postgres advisory lock per item type, then the best counter order with `FOR UPDATE`. The row lock
+  prevents double trades; the advisory lock prevents missed matches when a listing and a bid open at the same moment
+  (without it, 1 of 20 simultaneous pairs stayed unmatched).
+- Price-time priority, maker price, 5% fee in basis points, no self-trades.
 
 Order checkout across three Spring Boot services (Order, Inventory, Payment), kept consistent with an orchestrated
 saga over Kafka instead of a distributed transaction. Work in progress.
