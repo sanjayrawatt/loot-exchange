@@ -2,8 +2,8 @@
 
 > Being rebuilt from `checkout-saga` into a game item marketplace. Done: JWT login (auth-service), unique items with
 > escrow (item-service), coin holds with a market fee and a ledger (wallet-service), listings, buy orders, price-time
-> matching, settlement and trade offers (market-service), live market data, and the marketplace load + chaos test
-> with an anti-duping checker. The UI and the diagrams further down still show the earlier checkout flow.
+> matching, settlement and trade offers (market-service), live market data, the marketplace load + chaos test with
+> an anti-duping checker, and the trading UI. The diagrams further down still show the earlier checkout flow.
 
 ## Marketplace API (current)
 
@@ -113,7 +113,7 @@ saga over Kafka instead of a distributed transaction. Work in progress.
 Stack: Java 25 (virtual threads), Spring Boot 4.2, Apache Kafka 4.4 (KRaft), PostgreSQL 16, Flyway, JUnit 6,
 Testcontainers, Micrometer + Prometheus, k6, GitHub Actions.
 
-![UI: place orders and watch each saga](docs/ui.png)
+![UI: live order book, candles, inventory and orders](docs/ui.png)
 
 ## Architecture
 
@@ -298,8 +298,9 @@ The same key with a different body returns `422`.
 cd ui && npm install && npm run dev
 ```
 
-Open http://localhost:5173, press **Seed demo data**, then place orders as `demo-rich`, `demo-poor` or for the
-out-of-stock `demo-p3`, and click an order to see its saga timeline.
+Open http://localhost:5173 and sign in as `admin` (the `ADMIN_PASSWORD` auth-service was started with) to create item
+types, mint items for players and give them coins. Then create players on the sign-in page and trade: list an item,
+place a buy order, cancel, or propose a swap; the book, ticker, candles and last trades update live over SSE.
 
 ### Kubernetes (kind)
 

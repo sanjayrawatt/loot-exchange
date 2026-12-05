@@ -1,7 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-export function usePolling<T>(load: () => Promise<T>, intervalMs: number, key: string): T | undefined {
+export interface Polled<T> {
+  value: T | undefined
+  error: string | undefined
+  refresh: () => void
+}
+
+export function usePolling<T>(load: () => Promise<T>, intervalMs: number, key: string): Polled<T> {
   const [value, setValue] = useState<T>()
+  const [error, setError] = useState<string>()
+  const [tick, setTick] = useState(0)
   const loadRef = useRef(load)
 
   useEffect(() => {
@@ -10,18 +18,23 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs: number, key: s
 
   useEffect(() => {
     let active = true
-    const tick = () =>
+    const run = () =>
       loadRef
         .current()
-        .then((v) => active && setValue(v))
-        .catch(() => active && setValue(undefined))
-    tick()
-    const timer = setInterval(tick, intervalMs)
+        .then((v) => {
+          if (!active) return
+          setValue(v)
+          setError(undefined)
+        })
+        .catch((e: unknown) => active && setError(e instanceof Error ? e.message : String(e)))
+    run()
+    const timer = setInterval(run, intervalMs)
     return () => {
       active = false
       clearInterval(timer)
     }
-  }, [key, intervalMs])
+  }, [key, intervalMs, tick])
 
-  return value
+  const refresh = useCallback(() => setTick((t) => t + 1), [])
+  return { value, error, refresh }
 }
