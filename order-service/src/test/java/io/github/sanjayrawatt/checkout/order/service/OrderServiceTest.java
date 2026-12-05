@@ -1,0 +1,99 @@
+package io.github.sanjayrawatt.checkout.order.service;
+
+import io.github.sanjayrawatt.checkout.order.domain.InvalidOrderException;
+import io.github.sanjayrawatt.checkout.order.domain.Order;
+import io.github.sanjayrawatt.checkout.order.domain.Order.NewItem;
+import io.github.sanjayrawatt.checkout.order.domain.OrderRepository;
+import io.github.sanjayrawatt.checkout.order.domain.OrderStatus;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class OrderServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
+
+    private OrderRepository repo;
+    private OrderService service;
+
+    @BeforeEach
+    void setUp() {
+        repo = mock(OrderRepository.class);
+        service = new OrderService(repo, Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private PlaceOrderCommand command(String key, int qty) {
+        return new PlaceOrderCommand(key, "c1", List.of(new NewItem("p1", qty, 250), new NewItem("p2", 1, 100)));
+    }
+
+    @Test
+    void newKeyCreatesPendingOrderWithTotal() {
+        when(repo.findByCustomerIdAndIdempotencyKey("c1", "k1")).thenReturn(Optional.empty());
+        when(repo.saveAndFlush(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        PlaceOrderResult result = service.placeOrder(command("k1", 2));
+
+        assertThat(result.created()).isTrue();
+        assertThat(result.order().getStatus()).isEqualTo(OrderStatus.PENDING);
+        assertThat(result.order().getTotalPaise()).isEqualTo(600);
+        assertThat(result.order().getCreatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void sameKeySameBodyReplaysWithoutSaving() {
+        PlaceOrderCommand cmd = command("k1", 2);
+        Order existing = Order.place("c1", "k1", RequestHasher.hash(cmd), cmd.items(), NOW);
+        when(repo.findByCustomerIdAndIdempotencyKey("c1", "k1")).thenReturn(Optional.of(existing));
+
+        PlaceOrderResult result = service.placeOrder(cmd);
+
+        assertThat(result.created()).isFalse();
+        assertThat(result.order()).isSameAs(existing);
+        verify(repo, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void sameKeyDifferentBodyIsRejected() {
+        PlaceOrderCommand first = command("k1", 2);
+        Order existing = Order.place("c1", "k1", RequestHasher.hash(first), first.items(), NOW);
+        when(repo.findByCustomerIdAndIdempotencyKey("c1", "k1")).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> service.placeOrder(command("k1", 3)))
+                .isInstanceOf(IdempotencyKeyReusedException.class);
+    }
+
+    @Test
+    void losingTheInsertRaceReturnsTheWinner() {
+        PlaceOrderCommand cmd = command("k1", 2);
+        Order winner = Order.place("c1", "k1", RequestHasher.hash(cmd), cmd.items(), NOW);
+        when(repo.findByCustomerIdAndIdempotencyKey("c1", "k1")).thenReturn(Optional.empty(), Optional.of(winner));
+        when(repo.saveAndFlush(any(Order.class))).thenThrow(new DataIntegrityViolationException("uq"));
+
+        PlaceOrderResult result = service.placeOrder(cmd);
+
+        assertThat(result.created()).isFalse();
+        assertThat(result.order()).isSameAs(winner);
+    }
+
+    @Test
+    void duplicateProductsAreRejected() {
+        when(repo.findByCustomerIdAndIdempotencyKey("c1", "k1")).thenReturn(Optional.empty());
+        var cmd = new PlaceOrderCommand("k1", "c1", List.of(new NewItem("p1", 1, 1), new NewItem("p1", 2, 1)));
+
+        assertThatThrownBy(() -> service.placeOrder(cmd)).isInstanceOf(InvalidOrderException.class);
+    }
+}
