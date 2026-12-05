@@ -1,6 +1,7 @@
 package io.github.sanjayrawatt.loot.market.domain;
 
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -13,6 +14,8 @@ import java.util.UUID;
 public interface ListingRepository extends JpaRepository<Listing, UUID> {
 
     Optional<Listing> findBySellerIdAndIdempotencyKey(String sellerId, String idempotencyKey);
+
+    List<Listing> findBySellerIdOrderByCreatedAtDesc(String sellerId, Limit limit);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select l from Listing l where l.listingId = :id")

@@ -10,8 +10,11 @@ import io.github.sanjayrawatt.loot.market.service.NotFoundException;
 import io.github.sanjayrawatt.loot.market.service.Placed;
 import io.github.sanjayrawatt.loot.market.service.TradingService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.data.domain.Limit;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,10 +22,12 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
 import java.security.Principal;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -77,6 +82,20 @@ public class TradingController {
     @DeleteMapping("/buy-orders/{id}")
     public ResponseEntity<BuyOrderResponse> cancelBuyOrder(@PathVariable UUID id, Principal me) {
         return ResponseEntity.accepted().body(BuyOrderResponse.from(trading.cancelBuyOrder(id, me.getName())));
+    }
+
+    @GetMapping("/me/listings")
+    public List<ListingResponse> myListings(Principal me,
+                                            @RequestParam(defaultValue = "50") @Min(1) @Max(200) int limit) {
+        return listings.findBySellerIdOrderByCreatedAtDesc(me.getName(), Limit.of(limit)).stream()
+                .map(ListingResponse::from).toList();
+    }
+
+    @GetMapping("/me/buy-orders")
+    public List<BuyOrderResponse> myBuyOrders(Principal me,
+                                              @RequestParam(defaultValue = "50") @Min(1) @Max(200) int limit) {
+        return buyOrders.findByBuyerIdOrderByCreatedAtDesc(me.getName(), Limit.of(limit)).stream()
+                .map(BuyOrderResponse::from).toList();
     }
 
     private static <T, R> ResponseEntity<R> respond(Placed<T> placed, Function<T, R> mapper, String location) {

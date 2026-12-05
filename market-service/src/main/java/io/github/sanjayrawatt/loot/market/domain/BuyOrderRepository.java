@@ -1,6 +1,7 @@
 package io.github.sanjayrawatt.loot.market.domain;
 
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -13,6 +14,8 @@ import java.util.UUID;
 public interface BuyOrderRepository extends JpaRepository<BuyOrder, UUID> {
 
     Optional<BuyOrder> findByBuyerIdAndIdempotencyKey(String buyerId, String idempotencyKey);
+
+    List<BuyOrder> findByBuyerIdOrderByCreatedAtDesc(String buyerId, Limit limit);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from BuyOrder o where o.buyOrderId = :id")

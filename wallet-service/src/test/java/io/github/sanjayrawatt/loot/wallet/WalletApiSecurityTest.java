@@ -54,4 +54,10 @@ class WalletApiSecurityTest {
         assertThat(mvc.get().uri("/wallets/dave").with(admin())).hasStatusOk();
         assertThat(mvc.get().uri("/wallets/dave")).hasStatus(HttpStatus.UNAUTHORIZED);
     }
+
+    @Test
+    void aPlayerWithoutAWalletHasZeroCoins() {
+        assertThat(mvc.get().uri("/wallets/newcomer").with(player("newcomer")))
+                .hasStatusOk().bodyJson().extractingPath("$.available").isEqualTo(0);
+    }
 }

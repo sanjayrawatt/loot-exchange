@@ -123,6 +123,19 @@ class TradingControllerTest {
     }
 
     @Test
+    void myListingsShowOnlyMine() throws Exception {
+        String seller = "seller-" + UUID.randomUUID().toString().substring(0, 8);
+        String listingId = placeListing(seller);
+
+        assertThat(mvc.get().uri("/me/listings").with(as(seller)))
+                .hasStatusOk().bodyJson().extractingPath("$[*].listingId").asArray().containsExactly(listingId);
+        assertThat(mvc.get().uri("/me/listings").with(as("someone-else")))
+                .hasStatusOk().bodyJson().extractingPath("$[*].listingId").asArray().doesNotContain(listingId);
+        assertThat(mvc.get().uri("/me/buy-orders").with(as(seller)))
+                .hasStatusOk().bodyJson().extractingPath("$").asArray().isEmpty();
+    }
+
+    @Test
     void offersAreVisibleOnlyToTheTwoPlayersAndOnlyTheRecipientAccepts() throws Exception {
         String body = mvc.post().uri("/offers").with(as("rahul")).header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
