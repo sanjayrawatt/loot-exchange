@@ -15,6 +15,7 @@ import io.github.sanjayrawatt.loot.market.domain.Trade;
 import io.github.sanjayrawatt.loot.market.domain.TradeRepository;
 import io.github.sanjayrawatt.loot.market.domain.TradeStatus;
 import io.github.sanjayrawatt.loot.market.engine.Matcher;
+import io.github.sanjayrawatt.loot.market.live.MarketChangeNotifier;
 import io.github.sanjayrawatt.loot.messaging.Inbox;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,13 +41,15 @@ public class MarketSagaService {
     private final Matcher matcher;
     private final MarketRecorder recorder;
     private final OfferSaga offers;
+    private final MarketChangeNotifier notifier;
     private final MarketMetrics metrics;
     private final MarketProperties properties;
     private final Clock clock;
 
     public MarketSagaService(Inbox inbox, ListingRepository listings, BuyOrderRepository buyOrders,
                              TradeRepository trades, Matcher matcher, MarketRecorder recorder, OfferSaga offers,
-                             MarketMetrics metrics, MarketProperties properties, Clock clock) {
+                             MarketChangeNotifier notifier, MarketMetrics metrics, MarketProperties properties,
+                             Clock clock) {
         this.inbox = inbox;
         this.listings = listings;
         this.buyOrders = buyOrders;
@@ -54,6 +57,7 @@ public class MarketSagaService {
         this.matcher = matcher;
         this.recorder = recorder;
         this.offers = offers;
+        this.notifier = notifier;
         this.metrics = metrics;
         this.properties = properties;
         this.clock = clock;
@@ -70,6 +74,7 @@ public class MarketSagaService {
                 if (listing.open(r.itemType(), now)) {
                     recorder.event(listing.getListingId(), now, "item in escrow, listing is on the book", listing.getStatus());
                     matcher.matchNewListing(listing, now).ifPresent(trade -> startSettlement(trade, now));
+                    notifier.changed(listing.getItemType());
                 }
             }, () -> offers.onItemReserved(r.sagaId(), r.itemId(), now));
             case ItemReply.EscrowRejected r -> withListing(r.sagaId(), listing -> {
@@ -104,6 +109,7 @@ public class MarketSagaService {
                 if (order.open(now)) {
                     recorder.event(order.getBuyOrderId(), now, "coins on hold, buy order is on the book", order.getStatus());
                     matcher.matchNewBuyOrder(order, now).ifPresent(trade -> startSettlement(trade, now));
+                    notifier.changed(order.getItemType());
                 }
             }, () -> offers.onCoinsReserved(r.sagaId(), now));
             case WalletReply.HoldRejected r -> withBuyOrder(r.sagaId(), order -> {

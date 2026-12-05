@@ -16,6 +16,10 @@ spring:
       ddl-auto: validate
   flyway:
     enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:56379}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:59092}
     producer:
@@ -38,6 +42,8 @@ market:
   retry-base: 10s
   fee-bps: 500
   offer-ttl: 24h
+  book-cache-ttl: 5s
+  live-flush-interval: 250ms
   deadline-scan-interval: 1s
 
 outbox:

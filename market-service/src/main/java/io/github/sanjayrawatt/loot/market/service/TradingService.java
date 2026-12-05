@@ -8,6 +8,7 @@ import io.github.sanjayrawatt.loot.market.domain.BuyOrderRepository;
 import io.github.sanjayrawatt.loot.market.domain.Listing;
 import io.github.sanjayrawatt.loot.market.domain.ListingRepository;
 import io.github.sanjayrawatt.loot.market.idempotency.IdempotencyKeyReusedException;
+import io.github.sanjayrawatt.loot.market.live.MarketChangeNotifier;
 import io.github.sanjayrawatt.loot.market.idempotency.RequestHasher;
 import io.github.sanjayrawatt.loot.market.saga.MarketRecorder;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -28,15 +29,18 @@ public class TradingService {
     private final ListingRepository listings;
     private final BuyOrderRepository buyOrders;
     private final MarketRecorder recorder;
+    private final MarketChangeNotifier notifier;
     private final MarketProperties properties;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public TradingService(ListingRepository listings, BuyOrderRepository buyOrders, MarketRecorder recorder,
-                          MarketProperties properties, TransactionTemplate tx, Clock clock) {
+                          MarketChangeNotifier notifier, MarketProperties properties, TransactionTemplate tx,
+                          Clock clock) {
         this.listings = listings;
         this.buyOrders = buyOrders;
         this.recorder = recorder;
+        this.notifier = notifier;
         this.properties = properties;
         this.tx = tx;
         this.clock = clock;
@@ -83,6 +87,7 @@ public class TradingService {
         }
         recorder.event(listingId, now, "cancelled by seller, releasing item", listing.getStatus());
         recorder.send(new ItemCommand.ReleaseEscrow(UUID.randomUUID(), listingId, listing.getItemId()));
+        notifier.changed(listing.getItemType());
         return listing;
     }
 
@@ -95,6 +100,7 @@ public class TradingService {
         }
         recorder.event(buyOrderId, now, "cancelled by buyer, releasing coins", order.getStatus());
         recorder.send(new WalletCommand.ReleaseHold(UUID.randomUUID(), buyOrderId));
+        notifier.changed(order.getItemType());
         return order;
     }
 

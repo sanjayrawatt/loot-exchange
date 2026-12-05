@@ -33,7 +33,7 @@ public final class Dtos {
 
     public record ListingResponse(UUID listingId, String sellerId, UUID itemId, String itemType, long price,
                                   ListingStatus status, String reason, Instant createdAt, Instant updatedAt) {
-        static ListingResponse from(Listing l) {
+        public static ListingResponse from(Listing l) {
             return new ListingResponse(l.getListingId(), l.getSellerId(), l.getItemId(), l.getItemType(), l.getPrice(),
                     l.getStatus(), l.getReason(), l.getCreatedAt(), l.getUpdatedAt());
         }
@@ -41,7 +41,7 @@ public final class Dtos {
 
     public record BuyOrderResponse(UUID buyOrderId, String buyerId, String itemType, long maxPrice,
                                    BuyOrderStatus status, String reason, Instant createdAt, Instant updatedAt) {
-        static BuyOrderResponse from(BuyOrder o) {
+        public static BuyOrderResponse from(BuyOrder o) {
             return new BuyOrderResponse(o.getBuyOrderId(), o.getBuyerId(), o.getItemType(), o.getMaxPrice(),
                     o.getStatus(), o.getReason(), o.getCreatedAt(), o.getUpdatedAt());
         }
@@ -50,7 +50,7 @@ public final class Dtos {
     public record TradeResponse(UUID tradeId, UUID listingId, UUID buyOrderId, UUID itemId, String itemType,
                                 String sellerId, String buyerId, long price, long fee, TradeStatus status,
                                 String reason, Instant createdAt, Instant settledAt) {
-        static TradeResponse from(Trade t) {
+        public static TradeResponse from(Trade t) {
             return new TradeResponse(t.getTradeId(), t.getListingId(), t.getBuyOrderId(), t.getItemId(),
                     t.getItemType(), t.getSellerId(), t.getBuyerId(), t.getPrice(), t.getFee(), t.getStatus(),
                     t.getReason(), t.getCreatedAt(), t.getSettledAt());
@@ -62,7 +62,7 @@ public final class Dtos {
     public record BookResponse(String itemType, List<Level> asks, List<Level> bids) {}
 
     public record EventResponse(Instant at, String statusAfter, String description) {
-        static EventResponse from(MarketEvent e) {
+        public static EventResponse from(MarketEvent e) {
             return new EventResponse(e.getAt(), e.getStatusAfter(), e.getDescription());
         }
     }
