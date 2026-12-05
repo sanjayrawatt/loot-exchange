@@ -1,87 +1,111 @@
 # loot-exchange
 
-> Being rebuilt from `checkout-saga` into a game item marketplace. Done: JWT login (auth-service), unique items with
-> escrow (item-service), coin holds with a market fee and a ledger (wallet-service), listings, buy orders, price-time
-> matching, settlement and trade offers (market-service), live market data, the marketplace load + chaos test with
-> an anti-duping checker, and the trading UI. The diagrams further down still show the earlier checkout flow.
+A marketplace for in-game items: players list unique items (weapons, skins, cards), place buy orders, trade at
+exchange prices and swap items with each other, paying in an in-game coin wallet. Four Spring Boot services talk
+over Kafka with no shared database and no distributed transaction, and the system still guarantees that **an item
+is never duplicated or lost and coins are never created or destroyed**, even when a service is `kill -9`'d mid-trade
+or a request is sent twice.
 
-## Marketplace API (current)
+Stack: Java 25 (virtual threads), Spring Boot 4.2, Spring Security (OAuth2 resource server, RS256 JWT), Apache Kafka
+4.4 (KRaft), PostgreSQL 16, Redis 8, Flyway, JUnit 6, Testcontainers, k6, React 19 + TypeScript, Docker,
+Kubernetes (kind), GitHub Actions.
 
-```bash
-docker compose up -d --wait && ./mvnw -q -DskipTests install
-ADMIN_PASSWORD=admin-dev-pass ./mvnw -pl auth-service spring-boot:run   # 8084
-./mvnw -pl market-service spring-boot:run   # 8081
-./mvnw -pl item-service spring-boot:run     # 8082
-./mvnw -pl wallet-service spring-boot:run   # 8083
+![UI: live order book, candles, inventory and orders](docs/ui.png)
 
-login() { curl -s -X POST localhost:8084/auth/$1 -H 'Content-Type: application/json' \
-  -d "{\"playerId\":\"$2\",\"password\":\"$3\"}" | jq -r .accessToken; }
-ADMIN=$(login login admin admin-dev-pass)
-ALICE=$(login signup alice alice-password)
-BOB=$(login signup bob bob-password)
+## The hard problem: item duping
 
-curl -X PUT localhost:8082/item-types/dragon-blade -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
-  -d '{"name":"Dragon Blade","rarity":"LEGENDARY"}'
-curl -X POST localhost:8082/items -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
-  -d '{"typeId":"dragon-blade","ownerId":"alice"}'
-curl -X PUT localhost:8083/wallets/bob -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
-  -d '{"available":10000}'
-curl -X POST localhost:8081/listings -H "Authorization: Bearer $ALICE" -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: l1' -d '{"itemId":"<itemId>","price":4000}'
-curl -X POST localhost:8081/buy-orders -H "Authorization: Bearer $BOB" -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: b1' -d '{"itemType":"dragon-blade","maxPrice":5000}'
-curl localhost:8081/trades
+"Duping" is the classic game-economy bug: a crash or a double request leaves one item with two players, or coins
+appear from nowhere. Here one trade touches three databases (the market's order book, the item owner in
+`item_db`, the coins in `wallet_db`), so the guarantee has to come from the protocol, not from a transaction:
+
+- **Try / Confirm / Cancel.** A listing first puts the item in escrow and a buy order first puts coins on hold
+  (Try). Only escrowed items and held coins reach the order book, so settling a match (transfer the item, capture
+  the coins) cannot fail for a business reason (Confirm) and is retried until both services confirm. Cancelling
+  releases the escrow or the hold (Cancel).
+- **Transactional outbox.** Every state change and the Kafka command it causes are written in one local
+  transaction; a relay publishes the outbox (`FOR UPDATE SKIP LOCKED`, drained in batches).
+- **Idempotent consumers.** Each consumer stores the message id in the same transaction as its change (inbox), so
+  Kafka's at-least-once delivery cannot apply a command twice. `POST` endpoints take an `Idempotency-Key`.
+- **Tombstones.** A release that arrives before the escrow or hold it undoes is remembered, so the late command is
+  rejected instead of locking the item or coins forever.
+- **Proof.** A load and chaos test checks, across all three databases, that every item's ownership history is an
+  unbroken chain from the player it was minted for (see [Results](#results)).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI[React UI / k6] -->|login| A[auth-service<br/>8084]
+    UI -->|Bearer JWT| M[market-service<br/>8081<br/>order book, matching,<br/>settlement, offers]
+    UI -->|Bearer JWT| I[item-service<br/>8082]
+    UI -->|Bearer JWT| W[wallet-service<br/>8083]
+    UI -.->|SSE stream| M
+    A --- ADB[(auth_db)]
+    M --- MDB[(market_db<br/>listings, buy orders, trades,<br/>offers, outbox, inbox)]
+    I --- IDB[(item_db<br/>items, transfers,<br/>outbox, inbox)]
+    W --- WDB[(wallet_db<br/>wallets, holds, ledger,<br/>outbox, inbox)]
+    M ---|cache + pub/sub| R[(Redis)]
+    M -->|item.commands<br/>wallet.commands| K{{Kafka}}
+    K --> I
+    K --> W
+    I -->|item.replies| K
+    W -->|wallet.replies| K
+    K --> M
+    M & I & W -.->|JWKS, cached| A
 ```
 
-The trade settles at 4000 (the resting listing's price): bob pays 4000 and gets 1000 of his hold back, alice gets
-3800, the `market-fees` wallet gets 200, and the item's history shows `alice -> bob`.
+market-service orchestrates; item-service and wallet-service only answer commands. Services never call each other
+over HTTP: everything between them goes through Kafka, so any one of them can be down for a while without losing
+work.
 
-### Login and who may do what
+## How a trade works
 
-`auth-service` signs players up (BCrypt password hash) and issues RS256 JWTs (`sub` = player id, `roles`, `aud`
-`loot-exchange`, 1 h). It publishes its public key at `/.well-known/jwks.json`; market, item and wallet are OAuth2
-resource servers that fetch that key set, check the signature, issuer, audience and expiry, and never call
-auth-service per request.
+```mermaid
+sequenceDiagram
+    participant S as Seller
+    participant B as Buyer
+    participant M as market-service
+    participant I as item-service
+    participant W as wallet-service
+    S->>M: POST /listings (item, price)
+    M->>I: EscrowItem
+    I->>I: lock item row, owner check, OWNED -> ESCROWED
+    I->>M: ItemEscrowed
+    M->>M: listing OPEN, try to match
+    B->>M: POST /buy-orders (type, max price)
+    M->>W: HoldFunds
+    W->>W: lock wallet, available -> held, ledger entry
+    W->>M: FundsHeld
+    M->>M: buy order OPEN, match (advisory lock per type + FOR UPDATE), trade SETTLING
+    M->>I: TransferItem (seller -> buyer)
+    M->>W: CaptureHold (price - fee to seller, fee to market-fees, rest back to buyer)
+    I->>M: ItemTransferred
+    W->>M: HoldCaptured
+    M->>M: trade SETTLED, listing SOLD, buy order FILLED
+```
 
-- The player comes from the token, never from the body: a `sellerId` in a listing body is ignored.
-- Only the seller or buyer can cancel their order; only the two players of an offer can see it; a player can read
-  only their own wallet and ledger. Creating item types, minting items and setting coins need the `ADMIN` role.
-- Market data (`/market/**`, `/trades`) and the item catalog are public; everything else needs a token.
-- Player ids such as `admin` and `market-fees` (the fee wallet) are reserved. Signup is one
-  `INSERT ... ON CONFLICT DO NOTHING`: with a check-then-save instead, 20 simultaneous signups for one id gave 10-14
-  of them a token for the same account.
-- The signing key is a PEM file (`JWT_PRIVATE_KEY_LOCATION`); locally it is created once in `auth-service/.secrets/`
-  (git-ignored), so tokens survive restarts and every replica signs with the same key.
+```
+listing:    PENDING_ESCROW --escrowed--> OPEN --matched--> MATCHED --settled--> SOLD
+                  |                        |
+                  +--rejected--> REJECTED  +--cancel--> CANCELLING --released--> CANCELLED
+buy order:  PENDING_HOLD --held--> OPEN --matched--> MATCHED --settled--> FILLED   (same reject / cancel paths)
+trade:      SETTLING --item transferred and coins captured--> SETTLED
+                     (a rejection here would mean a bug: FAILED, kept for manual review)
+```
 
-How it stays correct:
+Steps that get no reply are retried with exponential backoff (10 s doubling, capped at 5 min); messages that fail 3
+times or are not valid JSON go to `<topic>.DLT`.
 
-- Try / Confirm / Cancel: a listing puts the item in escrow and a buy order puts coins on hold before either can
-  reach the book, so settlement (transfer item, capture hold) cannot fail for business reasons; it is retried with
-  backoff until both services confirm.
+## Matching engine
+
+- One order book per item type, **price-time priority**: the best price wins, then the oldest order.
+- A trade executes at the resting order's price (maker price); a 5% fee (basis points) goes to the `market-fees`
+  wallet; a player cannot trade with themselves.
 - Matching takes a Postgres advisory lock per item type, then the best counter order with `FOR UPDATE`. The row lock
-  prevents double trades; the advisory lock prevents missed matches when a listing and a bid open at the same moment
-  (without it, 1 of 20 simultaneous pairs stayed unmatched).
-- Price-time priority, maker price, 5% fee in basis points, no self-trades.
+  prevents two trades on one order; the advisory lock prevents a missed match when a listing and a bid open at the
+  same moment (without it, 1 of 20 simultaneous pairs stayed unmatched).
 
-### Live market data
-
-```bash
-curl -N localhost:8081/market/dragon-blade/stream          # Server-Sent Events: book, ticker, last trades
-curl localhost:8081/market/dragon-blade/ticker             # last price, 24h high/low/volume, best bid/ask
-curl 'localhost:8081/market/dragon-blade/candles?interval=1m&limit=60'   # OHLC from trades (date_bin)
-```
-
-- When a transaction changes the book or makes a trade, an after-commit hook deletes the cached book in Redis and
-  publishes the item type on the Redis channel `market-changes`. Every market-service instance is subscribed, so
-  subscribers connected to any instance get the update, not only those on the instance that made the change.
-- Each instance batches changes per item type and pushes one snapshot every 250 ms, so a burst of orders becomes one
-  message instead of hundreds.
-- The book is cached in Redis (cache-aside) for 5 s as a safety net; the after-commit delete is what keeps it fresh.
-  If Redis is down, reads fall back to Postgres.
-- Open streams are completed when the app starts shutting down; otherwise Boot's graceful shutdown waits 30 s for
-  them on every deploy.
-
-### Trade offers between players
+## Trade offers between players
 
 Rahul offers his sword and 100 coins for Priya's shield and helmet. Either every item and coin changes hands, or
 nothing does:
@@ -107,124 +131,40 @@ The proposer's side is reserved when the offer is made, the recipient's side whe
 transfer per item plus one capture per coin amount, retried until all are confirmed. Only the recipient can accept
 or decline and only the proposer can cancel; offers expire after `market.offer-ttl` (24h).
 
-Order checkout across three Spring Boot services (Order, Inventory, Payment), kept consistent with an orchestrated
-saga over Kafka instead of a distributed transaction. Work in progress.
+## Login and roles
 
-Stack: Java 25 (virtual threads), Spring Boot 4.2, Apache Kafka 4.4 (KRaft), PostgreSQL 16, Flyway, JUnit 6,
-Testcontainers, Micrometer + Prometheus, k6, GitHub Actions.
+`auth-service` signs players up (BCrypt password hash) and issues RS256 JWTs (`sub` = player id, `roles`, `aud`
+`loot-exchange`, 1 h). It publishes its public key at `/.well-known/jwks.json`; market, item and wallet are OAuth2
+resource servers that fetch that key set, check the signature, issuer, audience and expiry, and never call
+auth-service per request.
 
-![UI: live order book, candles, inventory and orders](docs/ui.png)
+- The player comes from the token, never from the body: a `sellerId` in a listing body is ignored.
+- Only the seller or buyer can cancel their order; only the two players of an offer can see it; a player can read
+  only their own wallet and ledger. Creating item types, minting items and setting coins need the `ADMIN` role.
+- Market data (`/market/**`, `/trades`) and the item catalog are public; everything else needs a token.
+- Player ids such as `admin` and `market-fees` (the fee wallet) are reserved. Signup is one
+  `INSERT ... ON CONFLICT DO NOTHING`: with a check-then-save instead, 20 simultaneous signups for one id gave 10-14
+  of them a token for the same account.
+- The signing key is a PEM file (`JWT_PRIVATE_KEY_LOCATION`); locally it is created once in `auth-service/.secrets/`
+  (git-ignored), so tokens survive restarts and every replica signs with the same key.
 
-## Architecture
+## Live market data
 
-```mermaid
-flowchart LR
-    UI[React UI / k6] -->|POST /orders| O[market-service<br/>saga orchestrator]
-    O --- ODB[(market_db<br/>orders, order_events,<br/>outbox, inbox)]
-    I[item-service] --- IDB[(item_db<br/>products, reservations,<br/>outbox, inbox)]
-    P[wallet-service] --- PDB[(wallet_db<br/>wallets, payments,<br/>outbox, inbox)]
-    O -->|inventory.commands| K{{Kafka}}
-    O -->|payment.commands| K
-    K -->|inventory.commands| I
-    K -->|payment.commands| P
-    I -->|inventory.replies| K
-    P -->|payment.replies| K
-    K -->|replies| O
+```bash
+curl -N localhost:8081/market/dragon-blade/stream          # Server-Sent Events: book, ticker, last trades
+curl localhost:8081/market/dragon-blade/ticker             # last price, 24h high/low/volume, best bid/ask
+curl 'localhost:8081/market/dragon-blade/candles?interval=1m&limit=60'   # OHLC from trades (date_bin)
 ```
 
-Each service writes its business change and its outgoing message in one local transaction (outbox); a relay
-publishes the outbox to Kafka. Each consumer records the message id in the same transaction as its change (inbox),
-so a redelivered message is skipped.
-
-### Happy path
-
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant O as market-service
-    participant I as item-service
-    participant P as wallet-service
-    C->>O: POST /orders (Idempotency-Key)
-    O->>O: insert order PENDING + ReserveStock in outbox (1 tx)
-    O-->>C: 201 Created
-    O->>I: ReserveStock
-    I->>I: lock product rows, reserve, StockReserved in outbox
-    I->>O: StockReserved
-    O->>O: STOCK_RESERVED + ChargePayment in outbox
-    O->>P: ChargePayment
-    P->>P: lock wallet, debit, PaymentCharged in outbox
-    P->>O: PaymentCharged
-    O->>O: CONFIRMED
-```
-
-### Payment fails or times out
-
-```mermaid
-sequenceDiagram
-    participant O as market-service
-    participant I as item-service
-    participant P as wallet-service
-    O->>I: ReserveStock
-    I->>O: StockReserved
-    O->>P: ChargePayment
-    Note over P: down, or declines
-    O->>O: no reply before step timeout: CANCELLING
-    O->>I: ReleaseStock
-    O->>P: RefundPayment (sent again with backoff until acknowledged)
-    I->>O: StockReleased
-    Note over P: comes back: applies the late charge, then the refund
-    P->>O: PaymentRefunded
-    O->>O: CANCELLED (stock and money back where they started)
-```
-
-## Modules
-
-| Module | Port | What it does |
-| --- | --- | --- |
-| `loot-contracts` | - | Kafka message records (sealed interfaces) and topic names |
-| `loot-messaging` | - | Transactional outbox + relay, inbox (processed-message table) for idempotent consumers |
-| `market-service` | 8081 | Idempotent `POST /orders`; runs the checkout saga; `GET /orders/{id}/events` shows its timeline |
-| `item-service` | 8082 | Reserves / releases stock with row locks; `PUT /products/{id}` to set stock |
-| `wallet-service` | 8083 | Charges / refunds a wallet; `PUT /wallets/{customerId}` to set balance |
-| `ui` | 5173 | React + TypeScript page: seed demo data, place orders, live saga timeline |
-| `loadtest` | - | k6 marketplace load test, chaos runner, anti-duping invariant checker |
-| `k8s` | - | Dockerfile + manifests to run everything on a local kind cluster |
-
-## Status
-
-| Part | State |
-| --- | --- |
-| market-service: `POST /orders` (idempotent), `GET /orders/{id}` | done |
-| Kafka, outbox, inbox, item-service, wallet-service | done |
-| Saga in market-service, compensations, timeouts with backoff, dead-letter topics | done |
-| Metrics, k6 load test, chaos test with invariant checker, GitHub Actions CI | done |
-| React UI, Docker images, Kubernetes (kind) | done |
-
-## The saga
-
-```
-PENDING --StockReserved--> STOCK_RESERVED --PaymentCharged--> CONFIRMED
-   |                           |
-   | StockRejected             | PaymentDeclined, or no reply before the step timeout
-   v                           v
-CANCELLED <--all acks--- CANCELLING  (ReleaseStock, plus RefundPayment if payment may have happened)
-   ^
-   +-- no stock reply before the step timeout also goes to CANCELLING (ReleaseStock)
-```
-
-- Order service is the orchestrator. Every transition locks the order row, writes the next commands to the outbox
-  and appends a timeline event, all in one local transaction.
-- Replies are deduplicated by message id (inbox), and a reply that does not fit the current state is ignored, so
-  duplicates and late replies are harmless.
-- A deadline scanner (`FOR UPDATE SKIP LOCKED`) moves stuck orders to `CANCELLING`. Compensations that are not
-  acknowledged are sent again with exponential backoff (10s, 20s, 40s ... capped at 5 min).
-- A release or refund that reaches a service before the reserve or charge it undoes leaves a tombstone, so the late
-  command is rejected instead of holding stock or money.
-- Messages that fail 3 times, or are not valid JSON, go to `<topic>.DLT`.
-
-Payment-service outage, run on compose (`saga.step-timeout=8s`): the order timed out while waiting for payment,
-stock was released at once, the refund was retried until wallet-service came back, then the late charge and the
-refund were both applied and the order ended `CANCELLED` with stock and wallet back to their starting values.
+- When a transaction changes the book or makes a trade, an after-commit hook deletes the cached book in Redis and
+  publishes the item type on the Redis channel `market-changes`. Every market-service instance is subscribed, so
+  subscribers connected to any instance get the update, not only those on the instance that made the change.
+- Each instance batches changes per item type and pushes one snapshot every 250 ms, so a burst of orders becomes one
+  message instead of hundreds.
+- The book is cached in Redis (cache-aside) for 5 s as a safety net; the after-commit delete is what keeps it fresh.
+  If Redis is down, reads fall back to Postgres.
+- Open streams are completed when the app starts shutting down; otherwise Boot's graceful shutdown waits 30 s for
+  them on every deploy.
 
 ## Results
 
@@ -270,27 +210,38 @@ lost or double-charged; virtual threads p99 415 ms vs 812 ms for a 200-thread po
 ## Run locally
 
 ```bash
-docker compose up -d --wait
-./mvnw -q -DskipTests install
-./mvnw -pl market-service spring-boot:run
-./mvnw -pl item-service spring-boot:run
-./mvnw -pl wallet-service spring-boot:run
+docker compose up -d --wait && ./mvnw -q -DskipTests install
+ADMIN_PASSWORD=admin-dev-pass ./mvnw -pl auth-service spring-boot:run   # 8084
+./mvnw -pl market-service spring-boot:run   # 8081
+./mvnw -pl item-service spring-boot:run     # 8082
+./mvnw -pl wallet-service spring-boot:run   # 8083
+
+login() { curl -s -X POST localhost:8084/auth/$1 -H 'Content-Type: application/json' \
+  -d "{\"playerId\":\"$2\",\"password\":\"$3\"}" | jq -r .accessToken; }
+ADMIN=$(login login admin admin-dev-pass)
+ALICE=$(login signup alice alice-password)
+BOB=$(login signup bob bob-password)
+
+curl -X PUT localhost:8082/item-types/dragon-blade -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"name":"Dragon Blade","rarity":"LEGENDARY"}'
+curl -X POST localhost:8082/items -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"typeId":"dragon-blade","ownerId":"alice"}'
+curl -X PUT localhost:8083/wallets/bob -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"available":10000}'
+curl -X POST localhost:8081/listings -H "Authorization: Bearer $ALICE" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: l1' -d '{"itemId":"<itemId>","price":4000}'
+curl -X POST localhost:8081/buy-orders -H "Authorization: Bearer $BOB" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: b1' -d '{"itemType":"dragon-blade","maxPrice":5000}'
+curl localhost:8081/trades
 ```
 
-Run each service in its own terminal.
+The trade settles at 4000 (the resting listing's price): bob pays 4000 and gets 1000 of his hold back, alice gets
+3800, the `market-fees` wallet gets 200, and the item's history shows `alice -> bob`.
 
-- Swagger: http://localhost:8081/swagger-ui.html (and 8082, 8083)
-- Postgres: `localhost:55440`, user/password `checkout` (local dev only); Kafka: `localhost:59092`; Redis:
-  `localhost:56379`
-
-```bash
-curl -i -X POST localhost:8081/orders \
-  -H 'Content-Type: application/json' -H 'Idempotency-Key: demo-1' \
-  -d '{"customerId":"c1","items":[{"productId":"p1","quantity":2,"unitPricePaise":250}]}'
-```
-
-Sending the same request again with the same key returns the same order with `200` and `Idempotent-Replayed: true`.
-The same key with a different body returns `422`.
+Swagger: http://localhost:8081/swagger-ui.html (and 8082, 8083, 8084). Compose ports: Postgres `localhost:55440`
+(user/password `checkout`, local dev only), Kafka `localhost:59092`, Redis `localhost:56379`. With an existing
+compose volume from before auth-service, create its database once:
+`docker compose exec postgres createdb -U checkout auth_db`.
 
 ### UI
 
@@ -306,13 +257,34 @@ place a buy order, cancel, or propose a swap; the book, ticker, candles and last
 
 ```bash
 ./k8s/up.sh
+kubectl -n loot port-forward svc/auth-service 8084:8084
 kubectl -n loot port-forward svc/market-service 8081:8081
 ```
 
-`up.sh` builds the jars and one image per service, creates a kind cluster named `checkout`, loads the images and
-applies `k8s/` (Postgres StatefulSet, Kafka, market-service and item-service with 2 replicas each, wallet-service
-with 1). Readiness and liveness probes use Spring Boot's `/actuator/health/readiness` and `/liveness`. Delete with
-`kind delete cluster --name checkout`.
+`up.sh` creates a JWT signing key and a random admin password once in `k8s/.secrets/` (git-ignored) and stores them
+as Kubernetes Secrets, builds one image per service (layered jar, non-root user), creates a kind cluster named
+`loot`, loads the images and applies `k8s/`: Postgres StatefulSet, Kafka, Redis, auth-service and market-service and
+item-service with 2 replicas each, wallet-service with 1. Probes use Spring Boot's `/actuator/health/readiness` and
+`/liveness`; it prints the admin password at the end. Delete with `kind delete cluster --name loot`.
+
+Checked on kind: both auth-service pods publish the same key id, so a token from either pod is accepted everywhere;
+a listing and a bid settled across the pods (bob 6000, fees 200, item history `alice -> bob`); with auth-service
+scaled to 0, requests with existing tokens still returned 200 because the other services cache the key set.
+
+## Modules
+
+| Module | Port | What it does |
+| --- | --- | --- |
+| `loot-contracts` | - | Kafka commands and replies as sealed interfaces of records, topic names |
+| `loot-messaging` | - | Transactional outbox + relay, inbox for idempotent consumers, topics, DLT and error handler |
+| `loot-security` | - | Shared resource-server setup: stateless, `roles` claim to `ROLE_*`, public ops endpoints |
+| `auth-service` | 8084 | Signup, login, RS256 tokens, JWKS, admin from config |
+| `market-service` | 8081 | Listings, buy orders, matching, settlement saga, trade offers, market data, SSE |
+| `item-service` | 8082 | Item types, unique items, escrow, transfers with ownership history |
+| `wallet-service` | 8083 | Coin wallets, holds, capture with fee, ledger |
+| `ui` | 5173 | React + TypeScript trading desk |
+| `loadtest` | - | k6 marketplace load, chaos runner, anti-duping invariant checker |
+| `k8s` | - | Dockerfile + manifests for a local kind cluster |
 
 ## Tests
 
@@ -320,10 +292,15 @@ with 1). Readiness and liveness probes use Spring Boot's `/actuator/health/readi
 ./mvnw test
 ```
 
-Docker must be running: integration tests start real Postgres and Kafka containers. Some of them:
+80 tests; Docker must be running because integration tests use real Postgres, Kafka and Redis containers. Each race
+test was checked by removing the fix and watching it fail:
 
-- 50 concurrent `POST /orders` with the same `Idempotency-Key` create exactly one order and one outbox row.
-- 20 concurrent reservations for a product with 5 units reserve exactly 5 (without the row lock: 2-3 units lost).
-- 20 concurrent charges of 100 on a wallet of 500 charge exactly 5 times; balance never goes negative.
-- A duplicate Kafka delivery is processed once; a release / refund that arrives before its reserve / charge blocks
-  the late command.
+- 20 listings racing for one item: exactly one escrow.
+- 20 simultaneous listing/bid pairs: all matched (without the advisory lock, 1 of 20 stayed unmatched in 1 of 3 runs).
+- An offer accepted and cancelled at the same moment ends in exactly one of the two outcomes.
+- 20 simultaneous signups for one player id: one account (with check-then-save, 10-14 of them got a token for it).
+- Coins are conserved through holds, captures, fees and releases; a duplicate Kafka delivery is applied once.
+- Security: forged and unsigned tokens are rejected, the player always comes from the token, only owners can cancel,
+  only `ADMIN` can mint items or set coins.
+
+CI (GitHub Actions) runs `./mvnw verify` on every push.

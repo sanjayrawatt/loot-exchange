@@ -24,7 +24,7 @@ spec:
           command: ["sh", "-c", "until nc -z postgres 5432 && nc -z kafka 9092; do sleep 2; done"]
       containers:
         - name: app
-          image: checkout/wallet-service:dev
+          image: loot/wallet-service:dev
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8083
@@ -38,6 +38,8 @@ spec:
           envFrom:
             - secretRef:
                 name: db-credentials
+            - configMapRef:
+                name: auth-config
           startupProbe:
             httpGet: { path: /actuator/health/liveness, port: 8083 }
             periodSeconds: 3

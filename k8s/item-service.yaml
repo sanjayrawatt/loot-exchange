@@ -1,7 +1,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: market-service
+  name: item-service
   namespace: loot
 spec:
   replicas: 2
@@ -12,11 +12,11 @@ spec:
       maxUnavailable: 1
   selector:
     matchLabels:
-      app: market-service
+      app: item-service
   template:
     metadata:
       labels:
-        app: market-service
+        app: item-service
     spec:
       initContainers:
         - name: wait-for-dependencies
@@ -24,13 +24,13 @@ spec:
           command: ["sh", "-c", "until nc -z postgres 5432 && nc -z kafka 9092; do sleep 2; done"]
       containers:
         - name: app
-          image: checkout/market-service:dev
+          image: loot/item-service:dev
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 8081
+            - containerPort: 8082
           env:
             - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://postgres:5432/market_db
+              value: jdbc:postgresql://postgres:5432/item_db
             - name: KAFKA_BOOTSTRAP
               value: kafka:9092
             - name: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
@@ -38,15 +38,17 @@ spec:
           envFrom:
             - secretRef:
                 name: db-credentials
+            - configMapRef:
+                name: auth-config
           startupProbe:
-            httpGet: { path: /actuator/health/liveness, port: 8081 }
+            httpGet: { path: /actuator/health/liveness, port: 8082 }
             periodSeconds: 3
             failureThreshold: 60
           readinessProbe:
-            httpGet: { path: /actuator/health/readiness, port: 8081 }
+            httpGet: { path: /actuator/health/readiness, port: 8082 }
             periodSeconds: 5
           livenessProbe:
-            httpGet: { path: /actuator/health/liveness, port: 8081 }
+            httpGet: { path: /actuator/health/liveness, port: 8082 }
             periodSeconds: 10
           resources:
             requests: { cpu: 200m, memory: 256Mi }
@@ -55,10 +57,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: market-service
+  name: item-service
   namespace: loot
 spec:
   selector:
-    app: market-service
+    app: item-service
   ports:
-    - port: 8081
+    - port: 8082

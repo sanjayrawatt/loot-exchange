@@ -1,7 +1,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: item-service
+  name: market-service
   namespace: loot
 spec:
   replicas: 2
@@ -12,41 +12,47 @@ spec:
       maxUnavailable: 1
   selector:
     matchLabels:
-      app: item-service
+      app: market-service
   template:
     metadata:
       labels:
-        app: item-service
+        app: market-service
     spec:
       initContainers:
         - name: wait-for-dependencies
           image: busybox:1.37
-          command: ["sh", "-c", "until nc -z postgres 5432 && nc -z kafka 9092; do sleep 2; done"]
+          command: ["sh", "-c", "until nc -z postgres 5432 && nc -z kafka 9092 && nc -z redis 6379; do sleep 2; done"]
       containers:
         - name: app
-          image: checkout/item-service:dev
+          image: loot/market-service:dev
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 8082
+            - containerPort: 8081
           env:
             - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://postgres:5432/item_db
+              value: jdbc:postgresql://postgres:5432/market_db
             - name: KAFKA_BOOTSTRAP
               value: kafka:9092
             - name: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
               value: "10"
+            - name: REDIS_HOST
+              value: redis
+            - name: REDIS_PORT
+              value: "6379"
           envFrom:
             - secretRef:
                 name: db-credentials
+            - configMapRef:
+                name: auth-config
           startupProbe:
-            httpGet: { path: /actuator/health/liveness, port: 8082 }
+            httpGet: { path: /actuator/health/liveness, port: 8081 }
             periodSeconds: 3
             failureThreshold: 60
           readinessProbe:
-            httpGet: { path: /actuator/health/readiness, port: 8082 }
+            httpGet: { path: /actuator/health/readiness, port: 8081 }
             periodSeconds: 5
           livenessProbe:
-            httpGet: { path: /actuator/health/liveness, port: 8082 }
+            httpGet: { path: /actuator/health/liveness, port: 8081 }
             periodSeconds: 10
           resources:
             requests: { cpu: 200m, memory: 256Mi }
@@ -55,10 +61,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: item-service
+  name: market-service
   namespace: loot
 spec:
   selector:
-    app: item-service
+    app: market-service
   ports:
-    - port: 8082
+    - port: 8081
