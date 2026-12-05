@@ -1,0 +1,34 @@
+spring:
+  application:
+    name: auth-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://localhost:55440/auth_db
+    username: ${DB_USER:checkout}
+    password: ${DB_PASSWORD:checkout}
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+server:
+  port: 8084
+
+auth:
+  issuer: ${JWT_ISSUER:http://localhost:8084}
+  token-ttl: 1h
+  private-key-location: ${JWT_PRIVATE_KEY_LOCATION:file:.secrets/jwt-private.pem}
+  create-key-if-missing: ${JWT_CREATE_KEY_IF_MISSING:true}
+  admin-password: ${ADMIN_PASSWORD:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics

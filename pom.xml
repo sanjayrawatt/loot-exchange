@@ -12,8 +12,10 @@
     <modules>
         <module>loot-contracts</module>
         <module>loot-messaging</module>
+        <module>loot-security</module>
         <module>market-service</module>
         <module>item-service</module>
         <module>wallet-service</module>
+        <module>auth-service</module>
     </modules>
 </project>

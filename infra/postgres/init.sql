@@ -1,3 +1,4 @@
 CREATE DATABASE market_db;
 CREATE DATABASE item_db;
 CREATE DATABASE wallet_db;
+CREATE DATABASE auth_db;
