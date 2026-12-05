@@ -1,9 +1,9 @@
 # loot-exchange
 
-> Being rebuilt from `checkout-saga` into a game item marketplace. Done so far: JWT login (auth-service), unique items with escrow
-> (item-service), coin holds with a market fee and a ledger (wallet-service), listings, buy orders, price-time
-> matching and the settlement saga (market-service). The UI, `loadtest/` and the numbers below still describe the
-> earlier checkout flow and are being reworked. Quick try: see "Marketplace API" below.
+> Being rebuilt from `checkout-saga` into a game item marketplace. Done: JWT login (auth-service), unique items with
+> escrow (item-service), coin holds with a market fee and a ledger (wallet-service), listings, buy orders, price-time
+> matching, settlement and trade offers (market-service), live market data, and the marketplace load + chaos test
+> with an anti-duping checker. The UI and the diagrams further down still show the earlier checkout flow.
 
 ## Marketplace API (current)
 
@@ -187,7 +187,7 @@ sequenceDiagram
 | `item-service` | 8082 | Reserves / releases stock with row locks; `PUT /products/{id}` to set stock |
 | `wallet-service` | 8083 | Charges / refunds a wallet; `PUT /wallets/{customerId}` to set balance |
 | `ui` | 5173 | React + TypeScript page: seed demo data, place orders, live saga timeline |
-| `loadtest` | - | k6 load test, chaos runner, cross-database invariant checker |
+| `loadtest` | - | k6 marketplace load test, chaos runner, anti-duping invariant checker |
 | `k8s` | - | Dockerfile + manifests to run everything on a local kind cluster |
 
 ## Status
@@ -228,35 +228,44 @@ refund were both applied and the order ended `CANCELLED` with stock and wallet b
 
 ## Results
 
-Measured on one MacBook Air M2 (8 GB) running everything at once: 3 services (`-Xmx384m`), Postgres, Kafka and k6.
-`loadtest/checkout_check.py` checks every run across the three databases: every order ends `CONFIRMED` or
-`CANCELLED`, a confirmed order has reserved stock and a charge for its exact total, a cancelled one holds neither,
-`available + reserved` equals the seeded stock for every product, and `balance + charged` equals the seeded balance
-for every wallet.
+Measured on one MacBook Air M2 (8 GB) running everything at once: 4 services (`-Xmx384m`, auth `-Xmx256m`),
+Postgres, Kafka, Redis and k6. 200 players with real JWTs and 1,000 items in 10 types; each k6 iteration is a sell
+(read the inventory, list an owned item), a buy order or a cancel, with prices around each type's reference so that
+orders cross. 5% of listings are sent twice with the same `Idempotency-Key` (a double click) and 5% list the same
+item twice at the same moment with two keys (a dupe attempt).
 
-| Run | Orders | HTTP p99 | Saga p50 / p99 (confirmed) | Invariants |
-| --- | --- | --- | --- | --- |
-| 200 orders/s for 60s | 12,202 | 279 ms | 1.4 s / 3.7 s | pass |
-| 300 orders/s for 60s | 18,203 | 174 ms | 11.4 s / 13.5 s (saga queue builds up) | pass |
-| 200 orders/s for 120s, `kill -9` payment (40s), inventory (10s), order (5s) | 21,283 | 530 ms | - | pass, 0 double charges, 0 stuck orders |
+`loadtest/market_check.py` waits until nothing is in flight, then checks across the three databases:
 
-What the runs changed:
+- **No duping:** no item created or lost; every item's transfer history starts at the player it was minted for and
+  each transfer starts from the previous owner; every trade has exactly one transfer, seller to buyer.
+- An item is `ESCROWED` exactly when it has an `OPEN` listing; coins are `HELD` exactly for `OPEN` buy orders.
+- Every wallet equals its ledger and its seed plus its trades; the fee wallet holds exactly the fees; total coins are
+  conserved. A `FAILED` trade (needs manual review) counts as a violation.
 
-- Virtual threads vs a 200-thread Tomcat pool at 400 orders/s: p99 415 ms vs 812 ms, p95 174 ms vs 460 ms.
-- Kafka `session.timeout.ms` 45s -> 10s: after a `kill -9`, the partitions of the dead consumer were reassigned 35s
-  sooner; stock-step timeouts in the chaos run fell from 2,995 to 466.
-- Outbox relay drains full batches in a loop, listeners run 3 consumers (one per partition), and market-service's
-  Hikari pool went 10 -> 30 after `hikaricp_connections_pending` showed 217 requests waiting for a connection.
-- Above ~250 orders/s the bottleneck is the single shared Postgres on the laptop: inventory processed 150-200
-  messages/s while orders were being inserted at 400/s, and 500/s once the inserts stopped.
+| Run | Requests | HTTP p99 | Trades | Trade settle p50 / p99 | Invariants |
+| --- | --- | --- | --- | --- | --- |
+| 50 iterations/s for 60s | 4,468 (0 errors) | 536 ms | 959 | 347 ms / 1.4 s | pass |
+| 100 iterations/s for 60s | 8,939 (0 errors) | 380 ms | 1,812 | 2.7 s / 8.5 s (settlement queue builds up) | pass |
+| 50/s for 120s, `kill -9` wallet (40s), item (10s), auth (10s), market (5s) | 8,023 (19% refused while down) | 570 ms | 934 | 18 s / 48 s | pass |
+
+- Dupe attempts: 81 and 56 per run. No item was ever in two escrows or sold twice; 93 and 77 listings were rejected
+  "item already listed" (the dupe attempts plus listings made from a stale inventory read). Every double submit came
+  back as the same listing (200, `Idempotent-Replayed: true`).
+- In the chaos run 912 buy orders whose coin hold could not be placed while wallet-service was down timed out and were
+  cancelled; trades caught by the outage settled once it came back (hence the 48 s p99).
+- Proof that the checker catches duping: with the "item already listed" check removed from item-service, one item went
+  into two escrows at once; the run failed with 29 violations (11 trades `FAILED`, item never transferred).
 
 Reproduce:
 
 ```bash
-RATE=200 DURATION=60s ./loadtest/run.sh
-CHAOS=1 RATE=200 DURATION=120s ./loadtest/run.sh
-VIRTUAL_THREADS=false RATE=400 DURATION=30s ./loadtest/run.sh
+RATE=50 DURATION=60s ./loadtest/run.sh
+RATE=100 DURATION=60s ./loadtest/run.sh
+CHAOS=1 RATE=50 DURATION=120s ./loadtest/run.sh
 ```
+
+Earlier checkout-saga numbers (same core): 200 orders/s with HTTP p99 279 ms; 21,283 orders through a chaos run with 0
+lost or double-charged; virtual threads p99 415 ms vs 812 ms for a 200-thread pool at 400 orders/s.
 
 ## Run locally
 
