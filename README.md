@@ -6,6 +6,70 @@ saga over Kafka instead of a distributed transaction. Work in progress.
 Stack: Java 25 (virtual threads), Spring Boot 4.2, Apache Kafka 4.4 (KRaft), PostgreSQL 16, Flyway, JUnit 6,
 Testcontainers, Micrometer + Prometheus, k6, GitHub Actions.
 
+![UI: place orders and watch each saga](docs/ui.png)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI[React UI / k6] -->|POST /orders| O[order-service<br/>saga orchestrator]
+    O --- ODB[(orders_db<br/>orders, order_events,<br/>outbox, inbox)]
+    I[inventory-service] --- IDB[(inventory_db<br/>products, reservations,<br/>outbox, inbox)]
+    P[payment-service] --- PDB[(payment_db<br/>wallets, payments,<br/>outbox, inbox)]
+    O -->|inventory.commands| K{{Kafka}}
+    O -->|payment.commands| K
+    K -->|inventory.commands| I
+    K -->|payment.commands| P
+    I -->|inventory.replies| K
+    P -->|payment.replies| K
+    K -->|replies| O
+```
+
+Each service writes its business change and its outgoing message in one local transaction (outbox); a relay
+publishes the outbox to Kafka. Each consumer records the message id in the same transaction as its change (inbox),
+so a redelivered message is skipped.
+
+### Happy path
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant O as order-service
+    participant I as inventory-service
+    participant P as payment-service
+    C->>O: POST /orders (Idempotency-Key)
+    O->>O: insert order PENDING + ReserveStock in outbox (1 tx)
+    O-->>C: 201 Created
+    O->>I: ReserveStock
+    I->>I: lock product rows, reserve, StockReserved in outbox
+    I->>O: StockReserved
+    O->>O: STOCK_RESERVED + ChargePayment in outbox
+    O->>P: ChargePayment
+    P->>P: lock wallet, debit, PaymentCharged in outbox
+    P->>O: PaymentCharged
+    O->>O: CONFIRMED
+```
+
+### Payment fails or times out
+
+```mermaid
+sequenceDiagram
+    participant O as order-service
+    participant I as inventory-service
+    participant P as payment-service
+    O->>I: ReserveStock
+    I->>O: StockReserved
+    O->>P: ChargePayment
+    Note over P: down, or declines
+    O->>O: no reply before step timeout: CANCELLING
+    O->>I: ReleaseStock
+    O->>P: RefundPayment (sent again with backoff until acknowledged)
+    I->>O: StockReleased
+    Note over P: comes back: applies the late charge, then the refund
+    P->>O: PaymentRefunded
+    O->>O: CANCELLED (stock and money back where they started)
+```
+
 ## Modules
 
 | Module | Port | What it does |
@@ -15,6 +79,9 @@ Testcontainers, Micrometer + Prometheus, k6, GitHub Actions.
 | `order-service` | 8081 | Idempotent `POST /orders`; runs the checkout saga; `GET /orders/{id}/events` shows its timeline |
 | `inventory-service` | 8082 | Reserves / releases stock with row locks; `PUT /products/{id}` to set stock |
 | `payment-service` | 8083 | Charges / refunds a wallet; `PUT /wallets/{customerId}` to set balance |
+| `ui` | 5173 | React + TypeScript page: seed demo data, place orders, live saga timeline |
+| `loadtest` | - | k6 load test, chaos runner, cross-database invariant checker |
+| `k8s` | - | Dockerfile + manifests to run everything on a local kind cluster |
 
 ## Status
 
@@ -24,7 +91,7 @@ Testcontainers, Micrometer + Prometheus, k6, GitHub Actions.
 | Kafka, outbox, inbox, inventory-service, payment-service | done |
 | Saga in order-service, compensations, timeouts with backoff, dead-letter topics | done |
 | Metrics, k6 load test, chaos test with invariant checker, GitHub Actions CI | done |
-| Kubernetes (kind), UI | planned |
+| React UI, Docker images, Kubernetes (kind) | done |
 
 ## The saga
 
@@ -107,6 +174,27 @@ curl -i -X POST localhost:8081/orders \
 
 Sending the same request again with the same key returns the same order with `200` and `Idempotent-Replayed: true`.
 The same key with a different body returns `422`.
+
+### UI
+
+```bash
+cd ui && npm install && npm run dev
+```
+
+Open http://localhost:5173, press **Seed demo data**, then place orders as `demo-rich`, `demo-poor` or for the
+out-of-stock `demo-p3`, and click an order to see its saga timeline.
+
+### Kubernetes (kind)
+
+```bash
+./k8s/up.sh
+kubectl -n checkout port-forward svc/order-service 8081:8081
+```
+
+`up.sh` builds the jars and one image per service, creates a kind cluster named `checkout`, loads the images and
+applies `k8s/` (Postgres StatefulSet, Kafka, order-service and inventory-service with 2 replicas each, payment-service
+with 1). Readiness and liveness probes use Spring Boot's `/actuator/health/readiness` and `/liveness`. Delete with
+`kind delete cluster --name checkout`.
 
 ## Tests
 
