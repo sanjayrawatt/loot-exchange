@@ -37,6 +37,7 @@ market:
   step-timeout: 30s
   retry-base: 10s
   fee-bps: 500
+  offer-ttl: 24h
   deadline-scan-interval: 1s
 
 outbox:

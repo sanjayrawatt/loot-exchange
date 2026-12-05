@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import java.time.Duration;
 
 @ConfigurationProperties("market")
-public record MarketProperties(Duration stepTimeout, Duration retryBase, Integer feeBps) {
+public record MarketProperties(Duration stepTimeout, Duration retryBase, Integer feeBps, Duration offerTtl) {
 
     private static final Duration MAX_RETRY = Duration.ofMinutes(5);
 
@@ -15,6 +15,9 @@ public record MarketProperties(Duration stepTimeout, Duration retryBase, Integer
         }
         if (retryBase == null) {
             retryBase = Duration.ofSeconds(10);
+        }
+        if (offerTtl == null) {
+            offerTtl = Duration.ofHours(24);
         }
         if (feeBps == null) {
             feeBps = 500;

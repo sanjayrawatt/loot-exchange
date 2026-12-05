@@ -19,7 +19,7 @@ class FeesTest {
 
     @Test
     void retryDelayDoublesAndIsCapped() {
-        var props = new MarketProperties(Duration.ofSeconds(30), Duration.ofSeconds(10), 500);
+        var props = new MarketProperties(Duration.ofSeconds(30), Duration.ofSeconds(10), 500, null);
 
         assertThat(props.retryDelay(0)).isEqualTo(Duration.ofSeconds(10));
         assertThat(props.retryDelay(2)).isEqualTo(Duration.ofSeconds(40));
@@ -28,6 +28,6 @@ class FeesTest {
 
     @Test
     void rejectsFeeAboveHundredPercent() {
-        assertThatThrownBy(() -> new MarketProperties(null, null, 10_001)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new MarketProperties(null, null, 10_001, null)).isInstanceOf(IllegalArgumentException.class);
     }
 }

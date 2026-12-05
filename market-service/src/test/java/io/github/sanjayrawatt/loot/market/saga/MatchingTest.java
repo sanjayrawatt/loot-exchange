@@ -150,7 +150,7 @@ class MatchingTest extends MarketTestSupport {
         Listing ask = pendingListing("alice", 400);
         BuyOrder bid = pendingBid("bob", 500);
 
-        saga.onItemReply(new ItemReply.EscrowRejected(UUID.randomUUID(), ask.getListingId(), "not the owner"));
+        saga.onItemReply(new ItemReply.EscrowRejected(UUID.randomUUID(), ask.getListingId(), ask.getItemId(), "not the owner"));
         saga.onWalletReply(new WalletReply.HoldRejected(UUID.randomUUID(), bid.getBuyOrderId(), "not enough coins"));
 
         assertThat(reload(ask).getStatus()).isEqualTo(ListingStatus.REJECTED);
@@ -167,7 +167,7 @@ class MatchingTest extends MarketTestSupport {
         assertThat(reload(ask).getStatus()).isEqualTo(ListingStatus.CANCELLING);
         assertThat(itemCommands(ask.getListingId())).last().isInstanceOf(ItemCommand.ReleaseEscrow.class);
 
-        saga.onItemReply(new ItemReply.EscrowReleased(UUID.randomUUID(), ask.getListingId()));
+        saga.onItemReply(new ItemReply.EscrowReleased(UUID.randomUUID(), ask.getListingId(), ask.getItemId()));
         assertThat(reload(ask).getStatus()).isEqualTo(ListingStatus.CANCELLED);
     }
 
