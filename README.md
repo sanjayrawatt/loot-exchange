@@ -37,6 +37,24 @@ How it stays correct:
   (without it, 1 of 20 simultaneous pairs stayed unmatched).
 - Price-time priority, maker price, 5% fee in basis points, no self-trades.
 
+### Live market data
+
+```bash
+curl -N localhost:8081/market/dragon-blade/stream          # Server-Sent Events: book, ticker, last trades
+curl localhost:8081/market/dragon-blade/ticker             # last price, 24h high/low/volume, best bid/ask
+curl 'localhost:8081/market/dragon-blade/candles?interval=1m&limit=60'   # OHLC from trades (date_bin)
+```
+
+- When a transaction changes the book or makes a trade, an after-commit hook deletes the cached book in Redis and
+  publishes the item type on the Redis channel `market-changes`. Every market-service instance is subscribed, so
+  subscribers connected to any instance get the update, not only those on the instance that made the change.
+- Each instance batches changes per item type and pushes one snapshot every 250 ms, so a burst of orders becomes one
+  message instead of hundreds.
+- The book is cached in Redis (cache-aside) for 5 s as a safety net; the after-commit delete is what keeps it fresh.
+  If Redis is down, reads fall back to Postgres.
+- Open streams are completed when the app starts shutting down; otherwise Boot's graceful shutdown waits 30 s for
+  them on every deploy.
+
 ### Trade offers between players
 
 Rahul offers his sword and 100 coins for Priya's shield and helmet. Either every item and coin changes hands, or
@@ -225,7 +243,8 @@ docker compose up -d --wait
 Run each service in its own terminal.
 
 - Swagger: http://localhost:8081/swagger-ui.html (and 8082, 8083)
-- Postgres: `localhost:55440`, user/password `checkout` (local dev only); Kafka: `localhost:59092`
+- Postgres: `localhost:55440`, user/password `checkout` (local dev only); Kafka: `localhost:59092`; Redis:
+  `localhost:56379`
 
 ```bash
 curl -i -X POST localhost:8081/orders \
