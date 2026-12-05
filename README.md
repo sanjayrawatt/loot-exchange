@@ -11,7 +11,7 @@ Stack: Java 25, Spring Boot 4.2, Apache Kafka 4.4 (KRaft), PostgreSQL 16, Flyway
 | --- | --- | --- |
 | `checkout-contracts` | - | Kafka message records (sealed interfaces) and topic names |
 | `checkout-messaging` | - | Transactional outbox + relay, inbox (processed-message table) for idempotent consumers |
-| `order-service` | 8081 | Idempotent `POST /orders`; writes the order and a `ReserveStock` command in one transaction |
+| `order-service` | 8081 | Idempotent `POST /orders`; runs the checkout saga; `GET /orders/{id}/events` shows its timeline |
 | `inventory-service` | 8082 | Reserves / releases stock with row locks; `PUT /products/{id}` to set stock |
 | `payment-service` | 8083 | Charges / refunds a wallet; `PUT /wallets/{customerId}` to set balance |
 
@@ -21,8 +21,34 @@ Stack: Java 25, Spring Boot 4.2, Apache Kafka 4.4 (KRaft), PostgreSQL 16, Flyway
 | --- | --- |
 | order-service: `POST /orders` (idempotent), `GET /orders/{id}` | done |
 | Kafka, outbox, inbox, inventory-service, payment-service | done |
-| Saga in order-service, compensations, timeouts, dead-letter topic | next |
+| Saga in order-service, compensations, timeouts with backoff, dead-letter topics | done |
 | Load + chaos tests, CI, Kubernetes, UI | planned |
+
+## The saga
+
+```
+PENDING --StockReserved--> STOCK_RESERVED --PaymentCharged--> CONFIRMED
+   |                           |
+   | StockRejected             | PaymentDeclined, or no reply before the step timeout
+   v                           v
+CANCELLED <--all acks--- CANCELLING  (ReleaseStock, plus RefundPayment if payment may have happened)
+   ^
+   +-- no stock reply before the step timeout also goes to CANCELLING (ReleaseStock)
+```
+
+- Order service is the orchestrator. Every transition locks the order row, writes the next commands to the outbox
+  and appends a timeline event, all in one local transaction.
+- Replies are deduplicated by message id (inbox), and a reply that does not fit the current state is ignored, so
+  duplicates and late replies are harmless.
+- A deadline scanner (`FOR UPDATE SKIP LOCKED`) moves stuck orders to `CANCELLING`. Compensations that are not
+  acknowledged are sent again with exponential backoff (10s, 20s, 40s ... capped at 5 min).
+- A release or refund that reaches a service before the reserve or charge it undoes leaves a tombstone, so the late
+  command is rejected instead of holding stock or money.
+- Messages that fail 3 times, or are not valid JSON, go to `<topic>.DLT`.
+
+Payment-service outage, run on compose (`saga.step-timeout=8s`): the order timed out while waiting for payment,
+stock was released at once, the refund was retried until payment-service came back, then the late charge and the
+refund were both applied and the order ended `CANCELLED` with stock and wallet back to their starting values.
 
 ## Run locally
 
