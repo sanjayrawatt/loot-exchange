@@ -1,6 +1,6 @@
 # loot-exchange
 
-> Being rebuilt from `checkout-saga` into a game item marketplace. Done so far: unique items with escrow
+> Being rebuilt from `checkout-saga` into a game item marketplace. Done so far: JWT login (auth-service), unique items with escrow
 > (item-service), coin holds with a market fee and a ledger (wallet-service), listings, buy orders, price-time
 > matching and the settlement saga (market-service). The UI, `loadtest/` and the numbers below still describe the
 > earlier checkout flow and are being reworked. Quick try: see "Marketplace API" below.
@@ -9,23 +9,49 @@
 
 ```bash
 docker compose up -d --wait && ./mvnw -q -DskipTests install
+ADMIN_PASSWORD=admin-dev-pass ./mvnw -pl auth-service spring-boot:run   # 8084
 ./mvnw -pl market-service spring-boot:run   # 8081
 ./mvnw -pl item-service spring-boot:run     # 8082
 ./mvnw -pl wallet-service spring-boot:run   # 8083
 
-curl -X PUT localhost:8082/item-types/dragon-blade -H 'Content-Type: application/json' \
+login() { curl -s -X POST localhost:8084/auth/$1 -H 'Content-Type: application/json' \
+  -d "{\"playerId\":\"$2\",\"password\":\"$3\"}" | jq -r .accessToken; }
+ADMIN=$(login login admin admin-dev-pass)
+ALICE=$(login signup alice alice-password)
+BOB=$(login signup bob bob-password)
+
+curl -X PUT localhost:8082/item-types/dragon-blade -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
   -d '{"name":"Dragon Blade","rarity":"LEGENDARY"}'
-curl -X POST localhost:8082/items -H 'Content-Type: application/json' -d '{"typeId":"dragon-blade","ownerId":"alice"}'
-curl -X PUT localhost:8083/wallets/bob -H 'Content-Type: application/json' -d '{"available":10000}'
-curl -X POST localhost:8081/listings -H 'Content-Type: application/json' -H 'Idempotency-Key: l1' \
-  -d '{"sellerId":"alice","itemId":"<itemId>","price":4000}'
-curl -X POST localhost:8081/buy-orders -H 'Content-Type: application/json' -H 'Idempotency-Key: b1' \
-  -d '{"buyerId":"bob","itemType":"dragon-blade","maxPrice":5000}'
+curl -X POST localhost:8082/items -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"typeId":"dragon-blade","ownerId":"alice"}'
+curl -X PUT localhost:8083/wallets/bob -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"available":10000}'
+curl -X POST localhost:8081/listings -H "Authorization: Bearer $ALICE" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: l1' -d '{"itemId":"<itemId>","price":4000}'
+curl -X POST localhost:8081/buy-orders -H "Authorization: Bearer $BOB" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: b1' -d '{"itemType":"dragon-blade","maxPrice":5000}'
 curl localhost:8081/trades
 ```
 
 The trade settles at 4000 (the resting listing's price): bob pays 4000 and gets 1000 of his hold back, alice gets
 3800, the `market-fees` wallet gets 200, and the item's history shows `alice -> bob`.
+
+### Login and who may do what
+
+`auth-service` signs players up (BCrypt password hash) and issues RS256 JWTs (`sub` = player id, `roles`, `aud`
+`loot-exchange`, 1 h). It publishes its public key at `/.well-known/jwks.json`; market, item and wallet are OAuth2
+resource servers that fetch that key set, check the signature, issuer, audience and expiry, and never call
+auth-service per request.
+
+- The player comes from the token, never from the body: a `sellerId` in a listing body is ignored.
+- Only the seller or buyer can cancel their order; only the two players of an offer can see it; a player can read
+  only their own wallet and ledger. Creating item types, minting items and setting coins need the `ADMIN` role.
+- Market data (`/market/**`, `/trades`) and the item catalog are public; everything else needs a token.
+- Player ids such as `admin` and `market-fees` (the fee wallet) are reserved. Signup is one
+  `INSERT ... ON CONFLICT DO NOTHING`: with a check-then-save instead, 20 simultaneous signups for one id gave 10-14
+  of them a token for the same account.
+- The signing key is a PEM file (`JWT_PRIVATE_KEY_LOCATION`); locally it is created once in `auth-service/.secrets/`
+  (git-ignored), so tokens survive restarts and every replica signs with the same key.
 
 How it stays correct:
 
@@ -61,12 +87,14 @@ Rahul offers his sword and 100 coins for Priya's shield and helmet. Either every
 nothing does:
 
 ```bash
-curl -X POST localhost:8081/offers -H 'Content-Type: application/json' -H 'Idempotency-Key: o1' -d '{
-  "proposerId":"rahul","recipientId":"priya",
+curl -X POST localhost:8081/offers -H "Authorization: Bearer $RAHUL" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: o1' -d '{
+  "recipientId":"priya",
   "proposerItems":["<swordId>"],"proposerCoins":100,
   "recipientItems":["<shieldId>","<helmetId>"],"recipientCoins":0}'
-curl -X POST localhost:8081/offers/<offerId>/accept -H 'Content-Type: application/json' -d '{"playerId":"priya"}'
-curl localhost:8081/events/<offerId>
+curl -X POST localhost:8081/offers/<offerId>/accept -H "Authorization: Bearer $PRIYA"
+curl localhost:8081/events/<offerId> -H "Authorization: Bearer $PRIYA"
+curl localhost:8081/me/offers -H "Authorization: Bearer $PRIYA"
 ```
 
 ```
