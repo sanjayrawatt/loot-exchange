@@ -1,13 +1,16 @@
 package io.github.sanjayrawatt.checkout.order.service;
 
 import io.github.sanjayrawatt.checkout.contracts.InventoryCommand;
-import io.github.sanjayrawatt.checkout.contracts.Topics;
 import io.github.sanjayrawatt.checkout.order.domain.InvalidOrderException;
 import io.github.sanjayrawatt.checkout.order.domain.Order;
 import io.github.sanjayrawatt.checkout.order.domain.Order.NewItem;
 import io.github.sanjayrawatt.checkout.order.domain.OrderRepository;
+import io.github.sanjayrawatt.checkout.order.domain.OrderEventRepository;
 import io.github.sanjayrawatt.checkout.order.domain.OrderStatus;
-import io.github.sanjayrawatt.checkout.messaging.Outbox;
+import io.github.sanjayrawatt.checkout.order.saga.CheckoutSaga;
+import io.github.sanjayrawatt.checkout.order.saga.SagaProperties;
+import io.github.sanjayrawatt.checkout.order.saga.SagaRecorder;
+import io.github.sanjayrawatt.checkout.order.saga.SagaStep;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -16,6 +19,7 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -36,16 +40,18 @@ class OrderServiceTest {
     private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
 
     private OrderRepository repo;
-    private Outbox outbox;
+    private SagaRecorder recorder;
     private OrderService service;
 
     @BeforeEach
     void setUp() {
         repo = mock(OrderRepository.class);
-        outbox = mock(Outbox.class);
+        recorder = mock(SagaRecorder.class);
         TransactionTemplate tx = mock(TransactionTemplate.class);
         when(tx.execute(any())).thenAnswer(inv -> inv.<TransactionCallback<?>>getArgument(0).doInTransaction(null));
-        service = new OrderService(repo, outbox, tx, Clock.fixed(NOW, ZoneOffset.UTC));
+        var saga = new CheckoutSaga(new SagaProperties(Duration.ofSeconds(30), Duration.ofSeconds(10)));
+        service = new OrderService(repo, mock(OrderEventRepository.class), saga, recorder, tx,
+                Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private PlaceOrderCommand command(String key, int qty) {
@@ -64,9 +70,11 @@ class OrderServiceTest {
         assertThat(result.order().getTotalPaise()).isEqualTo(600);
         assertThat(result.order().getCreatedAt()).isEqualTo(NOW);
 
-        ArgumentCaptor<InventoryCommand> sent = ArgumentCaptor.forClass(InventoryCommand.class);
-        verify(outbox).enqueue(eq(Topics.INVENTORY_COMMANDS), eq(InventoryCommand.class), sent.capture());
-        assertThat(sent.getValue()).isInstanceOfSatisfying(InventoryCommand.ReserveStock.class, cmd -> {
+        assertThat(result.order().getDeadlineAt()).isEqualTo(NOW.plusSeconds(30));
+        ArgumentCaptor<SagaStep> step = ArgumentCaptor.forClass(SagaStep.class);
+        verify(recorder).record(eq(result.order()), step.capture(), eq(NOW));
+        assertThat(step.getValue().inventoryCommands()).singleElement()
+                .isInstanceOfSatisfying(InventoryCommand.ReserveStock.class, cmd -> {
             assertThat(cmd.orderId()).isEqualTo(result.order().getId());
             assertThat(cmd.lines()).containsExactlyInAnyOrder(
                     new InventoryCommand.Line("p1", 2), new InventoryCommand.Line("p2", 1));
@@ -84,7 +92,7 @@ class OrderServiceTest {
         assertThat(result.created()).isFalse();
         assertThat(result.order()).isSameAs(existing);
         verify(repo, never()).saveAndFlush(any());
-        verifyNoInteractions(outbox);
+        verifyNoInteractions(recorder);
     }
 
     @Test

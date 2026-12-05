@@ -20,9 +20,16 @@ spring:
       acks: all
       properties:
         enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
 
 server:
   port: 8081
+
+saga:
+  step-timeout: 30s
+  compensation-retry: 10s
+  deadline-scan-interval: 1s
 
 outbox:
   relay:

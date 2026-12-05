@@ -1,15 +1,18 @@
 package io.github.sanjayrawatt.checkout.order.service;
 
-import io.github.sanjayrawatt.checkout.contracts.InventoryCommand;
-import io.github.sanjayrawatt.checkout.contracts.Topics;
 import io.github.sanjayrawatt.checkout.order.domain.Order;
+import io.github.sanjayrawatt.checkout.order.domain.OrderEvent;
+import io.github.sanjayrawatt.checkout.order.domain.OrderEventRepository;
 import io.github.sanjayrawatt.checkout.order.domain.OrderRepository;
-import io.github.sanjayrawatt.checkout.messaging.Outbox;
+import io.github.sanjayrawatt.checkout.order.saga.CheckoutSaga;
+import io.github.sanjayrawatt.checkout.order.saga.SagaRecorder;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -17,13 +20,18 @@ import java.util.UUID;
 public class OrderService {
 
     private final OrderRepository orders;
-    private final Outbox outbox;
+    private final OrderEventRepository events;
+    private final CheckoutSaga saga;
+    private final SagaRecorder recorder;
     private final TransactionTemplate tx;
     private final Clock clock;
 
-    public OrderService(OrderRepository orders, Outbox outbox, TransactionTemplate tx, Clock clock) {
+    public OrderService(OrderRepository orders, OrderEventRepository events, CheckoutSaga saga,
+                        SagaRecorder recorder, TransactionTemplate tx, Clock clock) {
         this.orders = orders;
-        this.outbox = outbox;
+        this.events = events;
+        this.saga = saga;
+        this.recorder = recorder;
         this.tx = tx;
         this.clock = clock;
     }
@@ -36,12 +44,14 @@ public class OrderService {
             return replay(existing.get(), command.idempotencyKey(), requestHash);
         }
 
+        Instant now = clock.instant();
         Order order = Order.place(command.customerId(), command.idempotencyKey(), requestHash,
-                command.items(), clock.instant());
+                command.items(), now);
         try {
             Order saved = tx.execute(status -> {
+                var step = saga.start(order, now);
                 Order o = orders.saveAndFlush(order);
-                outbox.enqueue(Topics.INVENTORY_COMMANDS, InventoryCommand.class, reserveStockFor(o));
+                recorder.record(o, step, now);
                 return o;
             });
             return new PlaceOrderResult(saved, true);
@@ -55,11 +65,11 @@ public class OrderService {
         return orders.findWithItemsById(id).orElseThrow(() -> new OrderNotFoundException(id));
     }
 
-    private static InventoryCommand reserveStockFor(Order order) {
-        var lines = order.getItems().stream()
-                .map(i -> new InventoryCommand.Line(i.getProductId(), i.getQuantity()))
-                .toList();
-        return new InventoryCommand.ReserveStock(UUID.randomUUID(), order.getId(), lines);
+    public List<OrderEvent> getTimeline(UUID id) {
+        if (!orders.existsById(id)) {
+            throw new OrderNotFoundException(id);
+        }
+        return events.findByOrderIdOrderByIdAsc(id);
     }
 
     private Optional<Order> findExisting(PlaceOrderCommand command) {

@@ -12,8 +12,10 @@ public record OrderResponse(
         String customerId,
         OrderStatus status,
         long totalPaise,
+        String cancelReason,
         List<Item> items,
-        Instant createdAt) {
+        Instant createdAt,
+        Instant updatedAt) {
 
     public record Item(String productId, int quantity, long unitPricePaise) {}
 
@@ -22,6 +24,6 @@ public record OrderResponse(
                 .map(i -> new Item(i.getProductId(), i.getQuantity(), i.getUnitPricePaise()))
                 .toList();
         return new OrderResponse(order.getId(), order.getCustomerId(), order.getStatus(),
-                order.getTotalPaise(), items, order.getCreatedAt());
+                order.getTotalPaise(), order.getCancelReason(), items, order.getCreatedAt(), order.getUpdatedAt());
     }
 }

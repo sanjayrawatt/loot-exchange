@@ -17,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -51,5 +53,14 @@ public class OrderController {
     @GetMapping("/{id}")
     public OrderResponse getOrder(@PathVariable UUID id) {
         return OrderResponse.from(orderService.getOrder(id));
+    }
+
+    public record TimelineEntry(Instant at, String statusAfter, String description) {}
+
+    @GetMapping("/{id}/events")
+    public List<TimelineEntry> getTimeline(@PathVariable UUID id) {
+        return orderService.getTimeline(id).stream()
+                .map(e -> new TimelineEntry(e.getAt(), e.getStatusAfter(), e.getDescription()))
+                .toList();
     }
 }
