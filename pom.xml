@@ -10,6 +10,10 @@
     <packaging>pom</packaging>
 
     <modules>
+        <module>checkout-contracts</module>
+        <module>checkout-messaging</module>
         <module>order-service</module>
+        <module>inventory-service</module>
+        <module>payment-service</module>
     </modules>
 </project>

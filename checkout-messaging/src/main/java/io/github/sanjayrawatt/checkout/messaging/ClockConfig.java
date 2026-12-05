@@ -1,4 +1,4 @@
-package io.github.sanjayrawatt.checkout.order.service;
+package io.github.sanjayrawatt.checkout.messaging;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -6,7 +6,7 @@ import org.springframework.context.annotation.Configuration;
 import java.time.Clock;
 
 @Configuration(proxyBeanMethods = false)
-class TimeConfig {
+public class ClockConfig {
 
     @Bean
     Clock clock() {

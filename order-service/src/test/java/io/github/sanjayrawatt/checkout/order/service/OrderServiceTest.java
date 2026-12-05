@@ -1,13 +1,19 @@
 package io.github.sanjayrawatt.checkout.order.service;
 
+import io.github.sanjayrawatt.checkout.contracts.InventoryCommand;
+import io.github.sanjayrawatt.checkout.contracts.Topics;
 import io.github.sanjayrawatt.checkout.order.domain.InvalidOrderException;
 import io.github.sanjayrawatt.checkout.order.domain.Order;
 import io.github.sanjayrawatt.checkout.order.domain.Order.NewItem;
 import io.github.sanjayrawatt.checkout.order.domain.OrderRepository;
 import io.github.sanjayrawatt.checkout.order.domain.OrderStatus;
+import io.github.sanjayrawatt.checkout.messaging.Outbox;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -18,9 +24,11 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class OrderServiceTest {
@@ -28,12 +36,16 @@ class OrderServiceTest {
     private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
 
     private OrderRepository repo;
+    private Outbox outbox;
     private OrderService service;
 
     @BeforeEach
     void setUp() {
         repo = mock(OrderRepository.class);
-        service = new OrderService(repo, Clock.fixed(NOW, ZoneOffset.UTC));
+        outbox = mock(Outbox.class);
+        TransactionTemplate tx = mock(TransactionTemplate.class);
+        when(tx.execute(any())).thenAnswer(inv -> inv.<TransactionCallback<?>>getArgument(0).doInTransaction(null));
+        service = new OrderService(repo, outbox, tx, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private PlaceOrderCommand command(String key, int qty) {
@@ -51,6 +63,14 @@ class OrderServiceTest {
         assertThat(result.order().getStatus()).isEqualTo(OrderStatus.PENDING);
         assertThat(result.order().getTotalPaise()).isEqualTo(600);
         assertThat(result.order().getCreatedAt()).isEqualTo(NOW);
+
+        ArgumentCaptor<InventoryCommand> sent = ArgumentCaptor.forClass(InventoryCommand.class);
+        verify(outbox).enqueue(eq(Topics.INVENTORY_COMMANDS), eq(InventoryCommand.class), sent.capture());
+        assertThat(sent.getValue()).isInstanceOfSatisfying(InventoryCommand.ReserveStock.class, cmd -> {
+            assertThat(cmd.orderId()).isEqualTo(result.order().getId());
+            assertThat(cmd.lines()).containsExactlyInAnyOrder(
+                    new InventoryCommand.Line("p1", 2), new InventoryCommand.Line("p2", 1));
+        });
     }
 
     @Test
@@ -64,6 +84,7 @@ class OrderServiceTest {
         assertThat(result.created()).isFalse();
         assertThat(result.order()).isSameAs(existing);
         verify(repo, never()).saveAndFlush(any());
+        verifyNoInteractions(outbox);
     }
 
     @Test

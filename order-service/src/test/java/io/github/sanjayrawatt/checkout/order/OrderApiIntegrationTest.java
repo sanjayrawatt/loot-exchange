@@ -52,6 +52,7 @@ class OrderApiIntegrationTest {
     @BeforeEach
     void clean() {
         orders.deleteAll();
+        jdbc.update("DELETE FROM outbox_messages");
     }
 
     private HttpResponse<String> post(String key, String body) throws Exception {
@@ -144,5 +145,6 @@ class OrderApiIntegrationTest {
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM orders", Long.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM order_items", Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM outbox_messages", Long.class)).isEqualTo(1);
     }
 }
