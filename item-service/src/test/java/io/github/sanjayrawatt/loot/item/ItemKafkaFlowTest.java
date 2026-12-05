@@ -1,10 +1,12 @@
 package io.github.sanjayrawatt.loot.item;
 
-import io.github.sanjayrawatt.loot.contracts.InventoryCommand;
-import io.github.sanjayrawatt.loot.contracts.InventoryReply;
+import io.github.sanjayrawatt.loot.contracts.ItemCommand;
+import io.github.sanjayrawatt.loot.contracts.ItemReply;
 import io.github.sanjayrawatt.loot.contracts.Topics;
-import io.github.sanjayrawatt.loot.item.domain.Product;
-import io.github.sanjayrawatt.loot.item.domain.ProductRepository;
+import io.github.sanjayrawatt.loot.item.domain.Item;
+import io.github.sanjayrawatt.loot.item.domain.ItemRepository;
+import io.github.sanjayrawatt.loot.item.domain.ItemType;
+import io.github.sanjayrawatt.loot.item.domain.ItemTypeRepository;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -17,6 +19,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
@@ -27,7 +30,7 @@ import static org.awaitility.Awaitility.await;
 
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
-class InventoryKafkaFlowTest {
+class ItemKafkaFlowTest {
 
     @Autowired
     private KafkaTemplate<String, String> kafka;
@@ -36,34 +39,36 @@ class InventoryKafkaFlowTest {
     private ConsumerFactory<String, String> consumerFactory;
 
     @Autowired
-    private ProductRepository products;
+    private ItemTypeRepository types;
+
+    @Autowired
+    private ItemRepository items;
 
     @Autowired
     private JsonMapper json;
 
     @Test
-    void reserveCommandOnKafkaProducesReplyOnKafka() throws Exception {
-        String p = "kafka-" + UUID.randomUUID();
-        products.save(new Product(p, 3));
-        UUID order = UUID.randomUUID();
-        var cmd = new InventoryCommand.ReserveStock(UUID.randomUUID(), order, List.of(new InventoryCommand.Line(p, 2)));
+    void escrowCommandOnKafkaProducesReplyOnKafka() throws Exception {
+        types.save(new ItemType("kafka-shield", "Kafka Shield", "RARE"));
+        Item item = items.save(Item.mint("kafka-shield", "alice", Instant.now()));
+        UUID listing = UUID.randomUUID();
+        var cmd = new ItemCommand.EscrowItem(UUID.randomUUID(), listing, item.getItemId(), "alice");
 
-        kafka.send(Topics.INVENTORY_COMMANDS, order.toString(),
-                json.writerFor(InventoryCommand.class).writeValueAsString(cmd)).get();
+        kafka.send(Topics.ITEM_COMMANDS, listing.toString(),
+                json.writerFor(ItemCommand.class).writeValueAsString(cmd)).get();
 
         Properties overrides = new Properties();
         overrides.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         try (Consumer<String, String> consumer = consumerFactory.createConsumer(
                 "test-" + UUID.randomUUID(), null, null, overrides)) {
-            consumer.subscribe(List.of(Topics.INVENTORY_REPLIES));
+            consumer.subscribe(List.of(Topics.ITEM_REPLIES));
             List<ConsumerRecord<String, String>> got = new ArrayList<>();
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
                 consumer.poll(Duration.ofMillis(200)).forEach(got::add);
-                assertThat(got).anyMatch(r -> r.key().equals(order.toString()));
+                assertThat(got).anyMatch(r -> r.key().equals(listing.toString()));
             });
-            String payload = got.stream().filter(r -> r.key().equals(order.toString())).findFirst().orElseThrow().value();
-            assertThat(json.readValue(payload, InventoryReply.class)).isInstanceOf(InventoryReply.StockReserved.class);
+            String payload = got.stream().filter(r -> r.key().equals(listing.toString())).findFirst().orElseThrow().value();
+            assertThat(json.readValue(payload, ItemReply.class)).isInstanceOf(ItemReply.ItemEscrowed.class);
         }
-        assertThat(products.findById(p).orElseThrow().getAvailable()).isEqualTo(1);
     }
 }
