@@ -8,6 +8,8 @@ spring:
     url: jdbc:postgresql://localhost:55440/orders_db
     username: ${DB_USER:checkout}
     password: ${DB_PASSWORD:checkout}
+    hikari:
+      maximum-pool-size: 30
   jpa:
     open-in-view: false
     hibernate:
@@ -22,6 +24,11 @@ spring:
         enable.idempotence: true
     consumer:
       auto-offset-reset: earliest
+      properties:
+        session.timeout.ms: 10000
+        heartbeat.interval.ms: 3000
+    listener:
+      concurrency: 3
 
 server:
   port: 8081
@@ -40,4 +47,8 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus,metrics
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true

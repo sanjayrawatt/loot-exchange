@@ -6,6 +6,7 @@ import io.github.sanjayrawatt.checkout.contracts.PaymentCommand;
 import io.github.sanjayrawatt.checkout.contracts.PaymentReply;
 import io.github.sanjayrawatt.checkout.contracts.Topics;
 import io.github.sanjayrawatt.checkout.order.TestcontainersConfiguration;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.github.sanjayrawatt.checkout.order.domain.Order;
 import io.github.sanjayrawatt.checkout.order.domain.OrderEventRepository;
 import io.github.sanjayrawatt.checkout.order.domain.OrderRepository;
@@ -57,6 +58,9 @@ class OrderSagaIntegrationTest {
 
     @Autowired
     private JsonMapper json;
+
+    @Autowired
+    private MeterRegistry meters;
 
     private Consumer<String, String> consumer;
     private final List<ConsumerRecord<String, String>> seen = new ArrayList<>();
@@ -128,6 +132,8 @@ class OrderSagaIntegrationTest {
         assertThat(events.findByOrderIdOrderByIdAsc(order.getId()))
                 .extracting(e -> e.getStatusAfter())
                 .containsExactly("PENDING", "STOCK_RESERVED", "CONFIRMED");
+        await().atMost(WAIT).untilAsserted(() -> assertThat(
+                meters.find("checkout.saga.duration").tag("outcome", "confirmed").timer()).isNotNull());
     }
 
     @Test

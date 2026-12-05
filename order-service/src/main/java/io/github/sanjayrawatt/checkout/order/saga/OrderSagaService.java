@@ -6,6 +6,7 @@ import io.github.sanjayrawatt.checkout.contracts.PaymentReply;
 import io.github.sanjayrawatt.checkout.messaging.Inbox;
 import io.github.sanjayrawatt.checkout.order.domain.Order;
 import io.github.sanjayrawatt.checkout.order.domain.OrderRepository;
+import io.github.sanjayrawatt.checkout.order.domain.OrderStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -27,14 +28,16 @@ public class OrderSagaService {
     private final OrderRepository orders;
     private final CheckoutSaga saga;
     private final SagaRecorder recorder;
+    private final SagaMetrics metrics;
     private final Clock clock;
 
     public OrderSagaService(Inbox inbox, OrderRepository orders, CheckoutSaga saga, SagaRecorder recorder,
-                            Clock clock) {
+                            SagaMetrics metrics, Clock clock) {
         this.inbox = inbox;
         this.orders = orders;
         this.saga = saga;
         this.recorder = recorder;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
@@ -54,7 +57,9 @@ public class OrderSagaService {
         List<UUID> due = orders.lockDueIds(now, DEADLINE_BATCH);
         for (UUID id : due) {
             Order order = orders.lockById(id).orElseThrow();
+            OrderStatus before = order.getStatus();
             recorder.record(order, saga.onDeadline(order, now), now);
+            metrics.afterCommit(order, before);
         }
         return due.size();
     }
@@ -69,6 +74,8 @@ public class OrderSagaService {
             return;
         }
         Instant now = clock.instant();
+        OrderStatus before = order.get().getStatus();
         recorder.record(order.get(), transition.apply(order.get(), now), now);
+        metrics.afterCommit(order.get(), before);
     }
 }
