@@ -37,6 +37,30 @@ How it stays correct:
   (without it, 1 of 20 simultaneous pairs stayed unmatched).
 - Price-time priority, maker price, 5% fee in basis points, no self-trades.
 
+### Trade offers between players
+
+Rahul offers his sword and 100 coins for Priya's shield and helmet. Either every item and coin changes hands, or
+nothing does:
+
+```bash
+curl -X POST localhost:8081/offers -H 'Content-Type: application/json' -H 'Idempotency-Key: o1' -d '{
+  "proposerId":"rahul","recipientId":"priya",
+  "proposerItems":["<swordId>"],"proposerCoins":100,
+  "recipientItems":["<shieldId>","<helmetId>"],"recipientCoins":0}'
+curl -X POST localhost:8081/offers/<offerId>/accept -H 'Content-Type: application/json' -d '{"playerId":"priya"}'
+curl localhost:8081/events/<offerId>
+```
+
+```
+ESCROWING_PROPOSER --all reserved--> OFFERED --accept--> ESCROWING_RECIPIENT --all reserved--> SWAPPING --all legs done--> COMPLETED
+        |                              | decline / cancel / expire        | an item or the coins cannot be reserved
+        +------- anything rejected ----+--------------> RELEASING (every escrow and hold is returned) --> CANCELLED
+```
+
+The proposer's side is reserved when the offer is made, the recipient's side when they accept; the swap is one
+transfer per item plus one capture per coin amount, retried until all are confirmed. Only the recipient can accept
+or decline and only the proposer can cancel; offers expire after `market.offer-ttl` (24h).
+
 Order checkout across three Spring Boot services (Order, Inventory, Payment), kept consistent with an orchestrated
 saga over Kafka instead of a distributed transaction. Work in progress.
 
