@@ -7,6 +7,7 @@ import io.github.sanjayrawatt.checkout.order.domain.OrderRepository;
 import io.github.sanjayrawatt.checkout.order.saga.CheckoutSaga;
 import io.github.sanjayrawatt.checkout.order.saga.SagaRecorder;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -63,6 +64,10 @@ public class OrderService {
 
     public Order getOrder(UUID id) {
         return orders.findWithItemsById(id).orElseThrow(() -> new OrderNotFoundException(id));
+    }
+
+    public List<Order> recentOrders(int limit) {
+        return orders.findByOrderByCreatedAtDesc(Limit.of(limit));
     }
 
     public List<OrderEvent> getTimeline(UUID id) {

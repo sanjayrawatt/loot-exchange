@@ -124,6 +124,20 @@ class OrderControllerTest {
     }
 
     @Test
+    void recentOrdersListsSummaries() {
+        when(orderService.recentOrders(5)).thenReturn(List.of(sampleOrder()));
+
+        assertThat(mvc.get().uri("/orders?limit=5"))
+                .hasStatusOk()
+                .bodyJson().extractingPath("$[0].status").isEqualTo("PENDING");
+    }
+
+    @Test
+    void recentOrdersRejectsHugeLimit() {
+        assertThat(mvc.get().uri("/orders?limit=5000")).hasStatus(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
     void malformedIdIs400() {
         assertThat(mvc.get().uri("/orders/not-a-uuid")).hasStatus(HttpStatus.BAD_REQUEST);
     }

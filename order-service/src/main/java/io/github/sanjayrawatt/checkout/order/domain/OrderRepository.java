@@ -1,6 +1,7 @@
 package io.github.sanjayrawatt.checkout.order.domain;
 
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -33,4 +34,6 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     List<UUID> lockDueIds(Instant now, int limit);
 
     long countByStatus(OrderStatus status);
+
+    List<Order> findByOrderByCreatedAtDesc(Limit limit);
 }
