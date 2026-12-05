@@ -1,5 +1,6 @@
 package io.github.sanjayrawatt.loot.wallet.api;
 
+import io.github.sanjayrawatt.loot.wallet.domain.LedgerEntryRepository;
 import io.github.sanjayrawatt.loot.wallet.domain.Wallet;
 import io.github.sanjayrawatt.loot.wallet.domain.WalletRepository;
 import jakarta.validation.Valid;
@@ -7,6 +8,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
+import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,38 +19,54 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
 @RestController
 @RequestMapping("/wallets")
 public class WalletController {
 
-    public record BalanceRequest(@NotNull @PositiveOrZero @Max(1_00_00_000_00L) Long balancePaise) {}
+    public record SetCoinsRequest(@NotNull @PositiveOrZero @Max(1_000_000_000L) Long available) {}
 
-    public record WalletResponse(String customerId, long balancePaise) {
+    public record WalletResponse(String playerId, long available, long held) {
         static WalletResponse from(Wallet w) {
-            return new WalletResponse(w.getCustomerId(), w.getBalancePaise());
+            return new WalletResponse(w.getPlayerId(), w.getAvailable(), w.getHeld());
         }
     }
 
+    public record LedgerResponse(UUID refId, long availableDelta, long heldDelta, String reason, Instant at) {}
+
     private final WalletRepository wallets;
+    private final LedgerEntryRepository ledger;
 
-    public WalletController(WalletRepository wallets) {
+    public WalletController(WalletRepository wallets, LedgerEntryRepository ledger) {
         this.wallets = wallets;
+        this.ledger = ledger;
     }
 
-    @GetMapping("/{customerId}")
-    public WalletResponse get(@PathVariable String customerId) {
-        return wallets.findById(customerId)
+    @GetMapping("/{playerId}")
+    public WalletResponse get(@PathVariable String playerId) {
+        return wallets.findById(playerId)
                 .map(WalletResponse::from)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "no wallet for " + customerId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "no wallet for " + playerId));
     }
 
-    @PutMapping("/{customerId}")
+    @PutMapping("/{playerId}")
     @Transactional
-    public WalletResponse setBalance(@PathVariable @Size(max = 64) String customerId,
-                                     @Valid @RequestBody BalanceRequest request) {
-        Wallet wallet = wallets.lockById(customerId)
-                .orElseGet(() -> wallets.save(new Wallet(customerId, 0)));
-        wallet.setBalance(request.balancePaise());
+    public WalletResponse setCoins(@PathVariable @Size(max = 64) String playerId,
+                                   @Valid @RequestBody SetCoinsRequest request) {
+        wallets.createIfAbsent(playerId);
+        Wallet wallet = wallets.lockById(playerId).orElseThrow();
+        wallet.setAvailable(request.available());
         return WalletResponse.from(wallet);
+    }
+
+    @GetMapping("/{playerId}/ledger")
+    public List<LedgerResponse> ledger(@PathVariable String playerId) {
+        return ledger.findByPlayerIdOrderByIdDesc(playerId, Limit.of(50)).stream()
+                .map(e -> new LedgerResponse(e.getRefId(), e.getAvailableDelta(), e.getHeldDelta(), e.getReason(),
+                        e.getAt()))
+                .toList();
     }
 }

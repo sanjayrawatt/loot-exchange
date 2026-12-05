@@ -9,54 +9,80 @@ import jakarta.persistence.Table;
 @Table(name = "wallets")
 public class Wallet {
 
-    @Id
-    @Column(name = "customer_id", length = 64)
-    private String customerId;
+    public static final String MARKET_FEES = "market-fees";
 
-    @Column(name = "balance_paise", nullable = false)
-    private long balancePaise;
+    @Id
+    @Column(name = "player_id", length = 64)
+    private String playerId;
+
+    @Column(nullable = false)
+    private long available;
+
+    @Column(nullable = false)
+    private long held;
 
     protected Wallet() {
     }
 
-    public Wallet(String customerId, long balancePaise) {
-        if (balancePaise < 0) {
-            throw new IllegalArgumentException("balance must be >= 0");
+    public Wallet(String playerId, long available) {
+        if (available < 0) {
+            throw new IllegalArgumentException("available must be >= 0");
         }
-        this.customerId = customerId;
-        this.balancePaise = balancePaise;
+        this.playerId = playerId;
+        this.available = available;
     }
 
-    public String getCustomerId() {
-        return customerId;
+    public boolean canHold(long amount) {
+        return amount >= 0 && available >= amount;
     }
 
-    public long getBalancePaise() {
-        return balancePaise;
-    }
-
-    public boolean canPay(long amountPaise) {
-        return balancePaise >= amountPaise;
-    }
-
-    public void debit(long amountPaise) {
-        if (amountPaise < 0 || !canPay(amountPaise)) {
-            throw new IllegalStateException("cannot debit " + amountPaise + " from " + customerId);
+    public void hold(long amount) {
+        if (!canHold(amount)) {
+            throw new IllegalStateException("cannot hold " + amount + " for " + playerId);
         }
-        balancePaise -= amountPaise;
+        available -= amount;
+        held += amount;
     }
 
-    public void credit(long amountPaise) {
-        if (amountPaise < 0) {
+    public void release(long amount) {
+        if (held < amount) {
+            throw new IllegalStateException("cannot release more than held for " + playerId);
+        }
+        held -= amount;
+        available += amount;
+    }
+
+    public void spendHeld(long heldAmount, long spent) {
+        if (held < heldAmount || spent > heldAmount || spent < 0) {
+            throw new IllegalStateException("bad capture of " + spent + " from hold " + heldAmount);
+        }
+        held -= heldAmount;
+        available += heldAmount - spent;
+    }
+
+    public void credit(long amount) {
+        if (amount < 0) {
             throw new IllegalArgumentException("credit must be >= 0");
         }
-        balancePaise = Math.addExact(balancePaise, amountPaise);
+        available = Math.addExact(available, amount);
     }
 
-    public void setBalance(long balancePaise) {
-        if (balancePaise < 0) {
-            throw new IllegalArgumentException("balance must be >= 0");
+    public void setAvailable(long available) {
+        if (available < 0) {
+            throw new IllegalArgumentException("available must be >= 0");
         }
-        this.balancePaise = balancePaise;
+        this.available = available;
+    }
+
+    public String getPlayerId() {
+        return playerId;
+    }
+
+    public long getAvailable() {
+        return available;
+    }
+
+    public long getHeld() {
+        return held;
     }
 }
