@@ -57,6 +57,10 @@ public class OutboxMessage {
         return payload;
     }
 
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
     public Instant getPublishedAt() {
         return publishedAt;
     }

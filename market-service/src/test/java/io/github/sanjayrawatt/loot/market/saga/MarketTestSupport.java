@@ -11,10 +11,12 @@ import io.github.sanjayrawatt.loot.market.domain.ListingRepository;
 import io.github.sanjayrawatt.loot.market.domain.Trade;
 import io.github.sanjayrawatt.loot.market.domain.TradeRepository;
 import io.github.sanjayrawatt.loot.market.service.TradingService;
+import io.github.sanjayrawatt.loot.messaging.OutboxMessage;
 import io.github.sanjayrawatt.loot.messaging.OutboxRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -86,6 +88,7 @@ abstract class MarketTestSupport {
     protected List<ItemCommand> itemCommands(UUID sagaId) {
         return outbox.findAll().stream()
                 .filter(m -> m.getMessageKey().equals(sagaId.toString()) && m.getTopic().equals("item.commands"))
+                .sorted(Comparator.comparing(OutboxMessage::getCreatedAt))
                 .map(m -> json.readValue(m.getPayload(), ItemCommand.class))
                 .toList();
     }
@@ -93,6 +96,7 @@ abstract class MarketTestSupport {
     protected List<WalletCommand> walletCommands(UUID sagaId) {
         return outbox.findAll().stream()
                 .filter(m -> m.getMessageKey().equals(sagaId.toString()) && m.getTopic().equals("wallet.commands"))
+                .sorted(Comparator.comparing(OutboxMessage::getCreatedAt))
                 .map(m -> json.readValue(m.getPayload(), WalletCommand.class))
                 .toList();
     }
