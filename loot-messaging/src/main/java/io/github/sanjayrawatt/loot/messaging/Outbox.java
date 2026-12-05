@@ -24,7 +24,7 @@ public class Outbox {
     @Transactional(propagation = Propagation.MANDATORY)
     public <T extends Message> void enqueue(String topic, Class<T> contract, T message) {
         String payload = json.writerFor(contract).writeValueAsString(message);
-        repository.save(new OutboxMessage(message.messageId(), topic, message.orderId().toString(),
+        repository.save(new OutboxMessage(message.messageId(), topic, message.sagaId().toString(),
                 payload, clock.instant()));
     }
 }

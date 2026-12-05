@@ -24,7 +24,7 @@ public class MessagingConfig {
     public static final String DLT_SUFFIX = ".DLT";
 
     private static final List<String> TOPICS = List.of(
-            Topics.INVENTORY_COMMANDS, Topics.INVENTORY_REPLIES, Topics.PAYMENT_COMMANDS, Topics.PAYMENT_REPLIES);
+            Topics.ITEM_COMMANDS, Topics.ITEM_REPLIES, Topics.WALLET_COMMANDS, Topics.WALLET_REPLIES);
 
     @Bean
     KafkaAdmin.NewTopics checkoutTopics() {

@@ -6,5 +6,5 @@ public interface Message {
 
     UUID messageId();
 
-    UUID orderId();
+    UUID sagaId();
 }
