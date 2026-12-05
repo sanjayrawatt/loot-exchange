@@ -1,0 +1,47 @@
+:root {
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #1f2328;
+  background: #f6f8fa;
+  --border: #d0d7de;
+  --muted: #59636e;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1200px; margin: 0 auto; padding: 24px; }
+header h1 { margin: 0 0 4px; font-size: 24px; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+h3 { font-size: 14px; margin: 20px 0 8px; }
+.muted { color: var(--muted); font-size: 13px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.grid { display: grid; grid-template-columns: 340px 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+.stack { display: grid; gap: 16px; }
+.card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+@media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+
+form { display: grid; gap: 10px; }
+label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+select, input { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.row { display: flex; gap: 8px; }
+button { font: inherit; padding: 7px 12px; border-radius: 6px; border: 1px solid #1f883d; background: #1f883d; color: #fff; cursor: pointer; }
+button.secondary { background: #fff; color: #1f2328; border-color: var(--border); }
+button:disabled { opacity: 0.6; cursor: default; }
+.message { font-size: 13px; margin: 12px 0 0; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eaeef2; }
+th { color: var(--muted); font-weight: 600; }
+.orders tbody tr { cursor: pointer; }
+.orders tbody tr:hover { background: #f6f8fa; }
+.orders tr.selected { background: #ddf4ff; }
+
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.badge-pending, .badge-stock_reserved { background: #fff8c5; color: #7d4e00; }
+.badge-confirmed { background: #dafbe1; color: #1a7f37; }
+.badge-cancelling { background: #ffebe9; color: #a40e26; }
+.badge-cancelled { background: #eaeef2; color: #59636e; }
+
+.timeline { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; font-size: 13px; }
+.timeline li { display: grid; grid-template-columns: 64px 120px 1fr; gap: 8px; align-items: center; }
+.offset { color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
