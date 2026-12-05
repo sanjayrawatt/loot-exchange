@@ -3,26 +3,41 @@
 Order checkout across three Spring Boot services (Order, Inventory, Payment), kept consistent with an orchestrated
 saga over Kafka instead of a distributed transaction. Work in progress.
 
-Stack: Java 25, Spring Boot 4.2, PostgreSQL 16, Flyway, JUnit 6, Testcontainers. Kafka arrives in phase 3.
+Stack: Java 25, Spring Boot 4.2, Apache Kafka 4.4 (KRaft), PostgreSQL 16, Flyway, JUnit 6, Testcontainers.
+
+## Modules
+
+| Module | Port | What it does |
+| --- | --- | --- |
+| `checkout-contracts` | - | Kafka message records (sealed interfaces) and topic names |
+| `checkout-messaging` | - | Transactional outbox + relay, inbox (processed-message table) for idempotent consumers |
+| `order-service` | 8081 | Idempotent `POST /orders`; writes the order and a `ReserveStock` command in one transaction |
+| `inventory-service` | 8082 | Reserves / releases stock with row locks; `PUT /products/{id}` to set stock |
+| `payment-service` | 8083 | Charges / refunds a wallet; `PUT /wallets/{customerId}` to set balance |
 
 ## Status
 
 | Part | State |
 | --- | --- |
 | order-service: `POST /orders` (idempotent), `GET /orders/{id}` | done |
-| inventory-service, payment-service, Kafka, outbox | next |
-| Saga, compensations, timeouts | planned |
+| Kafka, outbox, inbox, inventory-service, payment-service | done |
+| Saga in order-service, compensations, timeouts, dead-letter topic | next |
 | Load + chaos tests, CI, Kubernetes, UI | planned |
 
 ## Run locally
 
 ```bash
 docker compose up -d --wait
+./mvnw -q -DskipTests install
 ./mvnw -pl order-service spring-boot:run
+./mvnw -pl inventory-service spring-boot:run
+./mvnw -pl payment-service spring-boot:run
 ```
 
-- API: http://localhost:8081/swagger-ui.html
-- Postgres: `localhost:55440`, user/password `checkout` (local dev only)
+Run each service in its own terminal.
+
+- Swagger: http://localhost:8081/swagger-ui.html (and 8082, 8083)
+- Postgres: `localhost:55440`, user/password `checkout` (local dev only); Kafka: `localhost:59092`
 
 ```bash
 curl -i -X POST localhost:8081/orders \
@@ -39,5 +54,10 @@ The same key with a different body returns `422`.
 ./mvnw test
 ```
 
-Docker must be running: integration tests start a real Postgres with Testcontainers. One of them fires 50 concurrent
-requests with the same `Idempotency-Key` and checks that exactly one order row exists.
+Docker must be running: integration tests start real Postgres and Kafka containers. Some of them:
+
+- 50 concurrent `POST /orders` with the same `Idempotency-Key` create exactly one order and one outbox row.
+- 20 concurrent reservations for a product with 5 units reserve exactly 5 (without the row lock: 2-3 units lost).
+- 20 concurrent charges of 100 on a wallet of 500 charge exactly 5 times; balance never goes negative.
+- A duplicate Kafka delivery is processed once; a release / refund that arrives before its reserve / charge blocks
+  the late command.
