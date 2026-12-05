@@ -24,11 +24,9 @@ public final class Dtos {
     private Dtos() {
     }
 
-    public record PlaceListingRequest(@NotBlank @Size(max = 64) String sellerId, @NotNull UUID itemId,
-                                      @NotNull @Min(1) @Max(MAX_PRICE) Long price) {}
+    public record PlaceListingRequest(@NotNull UUID itemId, @NotNull @Min(1) @Max(MAX_PRICE) Long price) {}
 
-    public record PlaceBuyOrderRequest(@NotBlank @Size(max = 64) String buyerId,
-                                       @NotBlank @Size(max = 64) String itemType,
+    public record PlaceBuyOrderRequest(@NotBlank @Size(max = 64) String itemType,
                                        @NotNull @Min(1) @Max(MAX_PRICE) Long maxPrice) {}
 
     public record ListingResponse(UUID listingId, String sellerId, UUID itemId, String itemType, long price,

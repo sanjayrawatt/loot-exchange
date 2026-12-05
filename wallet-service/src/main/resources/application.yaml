@@ -10,6 +10,13 @@ spring:
     password: ${DB_PASSWORD:checkout}
     hikari:
       maximum-pool-size: 20
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${AUTH_JWKS_URI:http://localhost:8084/.well-known/jwks.json}
+          issuer-uri: ${JWT_ISSUER:http://localhost:8084}
+          audiences: loot-exchange
   jpa:
     open-in-view: false
     hibernate:

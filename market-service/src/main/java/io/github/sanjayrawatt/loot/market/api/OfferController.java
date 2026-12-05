@@ -6,6 +6,7 @@ import io.github.sanjayrawatt.loot.market.domain.OfferSide;
 import io.github.sanjayrawatt.loot.market.domain.OfferStatus;
 import io.github.sanjayrawatt.loot.market.domain.TradeOffer;
 import io.github.sanjayrawatt.loot.market.domain.TradeOfferRepository;
+import io.github.sanjayrawatt.loot.market.service.ForbiddenException;
 import io.github.sanjayrawatt.loot.market.service.NotFoundException;
 import io.github.sanjayrawatt.loot.market.service.OfferService;
 import io.github.sanjayrawatt.loot.market.service.OfferService.NewOffer;
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.security.Principal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -34,14 +36,11 @@ import java.util.UUID;
 @RestController
 public class OfferController {
 
-    public record CreateOfferRequest(@NotBlank @Size(max = 64) String proposerId,
-                                     @NotBlank @Size(max = 64) String recipientId,
+    public record CreateOfferRequest(@NotBlank @Size(max = 64) String recipientId,
                                      @NotNull @Size(max = OfferService.MAX_ITEMS_PER_SIDE) List<@NotNull UUID> proposerItems,
                                      @NotNull @PositiveOrZero @Max(Dtos.MAX_PRICE) Long proposerCoins,
                                      @NotNull @Size(max = OfferService.MAX_ITEMS_PER_SIDE) List<@NotNull UUID> recipientItems,
                                      @NotNull @PositiveOrZero @Max(Dtos.MAX_PRICE) Long recipientCoins) {}
-
-    public record PlayerRequest(@NotBlank @Size(max = 64) String playerId) {}
 
     public record OfferResponse(UUID offerId, String proposerId, String recipientId, List<UUID> proposerItems,
                                 long proposerCoins, List<UUID> recipientItems, long recipientCoins, OfferStatus status,
@@ -61,8 +60,8 @@ public class OfferController {
     @PostMapping("/offers")
     public ResponseEntity<OfferResponse> propose(
             @RequestHeader(TradingController.IDEMPOTENCY_KEY) @NotBlank @Size(max = 100) String key,
-            @Valid @RequestBody CreateOfferRequest r) {
-        var placed = offerService.propose(key, new NewOffer(r.proposerId(), r.recipientId(), r.proposerItems(),
+            @Valid @RequestBody CreateOfferRequest r, Principal me) {
+        var placed = offerService.propose(key, new NewOffer(me.getName(), r.recipientId(), r.proposerItems(),
                 r.proposerCoins(), r.recipientItems(), r.recipientCoins()));
         OfferResponse body = toResponse(placed.value());
         if (placed.created()) {
@@ -72,29 +71,32 @@ public class OfferController {
     }
 
     @GetMapping("/offers/{id}")
-    public OfferResponse get(@PathVariable UUID id) {
-        return toResponse(offers.findById(id).orElseThrow(() -> new NotFoundException("offer " + id)));
+    public OfferResponse get(@PathVariable UUID id, Principal me) {
+        TradeOffer offer = offers.findById(id).orElseThrow(() -> new NotFoundException("offer " + id));
+        if (!offer.getProposerId().equals(me.getName()) && !offer.getRecipientId().equals(me.getName())) {
+            throw new ForbiddenException("only the two players in an offer can see it");
+        }
+        return toResponse(offer);
     }
 
     @PostMapping("/offers/{id}/accept")
-    public ResponseEntity<OfferResponse> accept(@PathVariable UUID id, @Valid @RequestBody PlayerRequest r) {
-        return ResponseEntity.accepted().body(toResponse(offerService.accept(id, r.playerId())));
+    public ResponseEntity<OfferResponse> accept(@PathVariable UUID id, Principal me) {
+        return ResponseEntity.accepted().body(toResponse(offerService.accept(id, me.getName())));
     }
 
     @PostMapping("/offers/{id}/decline")
-    public ResponseEntity<OfferResponse> decline(@PathVariable UUID id, @Valid @RequestBody PlayerRequest r) {
-        return ResponseEntity.accepted().body(toResponse(offerService.decline(id, r.playerId())));
+    public ResponseEntity<OfferResponse> decline(@PathVariable UUID id, Principal me) {
+        return ResponseEntity.accepted().body(toResponse(offerService.decline(id, me.getName())));
     }
 
     @PostMapping("/offers/{id}/cancel")
-    public ResponseEntity<OfferResponse> cancel(@PathVariable UUID id, @Valid @RequestBody PlayerRequest r) {
-        return ResponseEntity.accepted().body(toResponse(offerService.cancel(id, r.playerId())));
+    public ResponseEntity<OfferResponse> cancel(@PathVariable UUID id, Principal me) {
+        return ResponseEntity.accepted().body(toResponse(offerService.cancel(id, me.getName())));
     }
 
-    @GetMapping("/players/{playerId}/offers")
-    public List<OfferResponse> forPlayer(@PathVariable String playerId,
-                                         @RequestParam(defaultValue = "20") @Min(1) @Max(100) int limit) {
-        return offers.findForPlayer(playerId, Limit.of(limit)).stream().map(this::toResponse).toList();
+    @GetMapping("/me/offers")
+    public List<OfferResponse> mine(Principal me, @RequestParam(defaultValue = "20") @Min(1) @Max(100) int limit) {
+        return offers.findForPlayer(me.getName(), Limit.of(limit)).stream().map(this::toResponse).toList();
     }
 
     private OfferResponse toResponse(TradeOffer o) {

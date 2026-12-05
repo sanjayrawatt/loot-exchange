@@ -10,6 +10,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -45,6 +46,7 @@ public class WalletController {
         this.ledger = ledger;
     }
 
+    @PreAuthorize("#playerId == authentication.name or hasRole('ADMIN')")
     @GetMapping("/{playerId}")
     public WalletResponse get(@PathVariable String playerId) {
         return wallets.findById(playerId)
@@ -62,6 +64,7 @@ public class WalletController {
         return WalletResponse.from(wallet);
     }
 
+    @PreAuthorize("#playerId == authentication.name or hasRole('ADMIN')")
     @GetMapping("/{playerId}/ledger")
     public List<LedgerResponse> ledger(@PathVariable String playerId) {
         return ledger.findByPlayerIdOrderByIdDesc(playerId, Limit.of(50)).stream()

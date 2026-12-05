@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.security.Principal;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -44,8 +45,8 @@ public class TradingController {
     @PostMapping("/listings")
     public ResponseEntity<ListingResponse> placeListing(
             @RequestHeader(IDEMPOTENCY_KEY) @NotBlank @Size(max = 100) String key,
-            @Valid @RequestBody PlaceListingRequest request) {
-        var placed = trading.placeListing(key, request.sellerId(), request.itemId(), request.price());
+            @Valid @RequestBody PlaceListingRequest request, Principal me) {
+        var placed = trading.placeListing(key, me.getName(), request.itemId(), request.price());
         return respond(placed, ListingResponse::from, "/listings/" + placed.value().getListingId());
     }
 
@@ -55,15 +56,15 @@ public class TradingController {
     }
 
     @DeleteMapping("/listings/{id}")
-    public ResponseEntity<ListingResponse> cancelListing(@PathVariable UUID id) {
-        return ResponseEntity.accepted().body(ListingResponse.from(trading.cancelListing(id)));
+    public ResponseEntity<ListingResponse> cancelListing(@PathVariable UUID id, Principal me) {
+        return ResponseEntity.accepted().body(ListingResponse.from(trading.cancelListing(id, me.getName())));
     }
 
     @PostMapping("/buy-orders")
     public ResponseEntity<BuyOrderResponse> placeBuyOrder(
             @RequestHeader(IDEMPOTENCY_KEY) @NotBlank @Size(max = 100) String key,
-            @Valid @RequestBody PlaceBuyOrderRequest request) {
-        var placed = trading.placeBuyOrder(key, request.buyerId(), request.itemType(), request.maxPrice());
+            @Valid @RequestBody PlaceBuyOrderRequest request, Principal me) {
+        var placed = trading.placeBuyOrder(key, me.getName(), request.itemType(), request.maxPrice());
         return respond(placed, BuyOrderResponse::from, "/buy-orders/" + placed.value().getBuyOrderId());
     }
 
@@ -74,8 +75,8 @@ public class TradingController {
     }
 
     @DeleteMapping("/buy-orders/{id}")
-    public ResponseEntity<BuyOrderResponse> cancelBuyOrder(@PathVariable UUID id) {
-        return ResponseEntity.accepted().body(BuyOrderResponse.from(trading.cancelBuyOrder(id)));
+    public ResponseEntity<BuyOrderResponse> cancelBuyOrder(@PathVariable UUID id, Principal me) {
+        return ResponseEntity.accepted().body(BuyOrderResponse.from(trading.cancelBuyOrder(id, me.getName())));
     }
 
     private static <T, R> ResponseEntity<R> respond(Placed<T> placed, Function<T, R> mapper, String location) {

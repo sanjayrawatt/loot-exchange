@@ -79,8 +79,11 @@ public class TradingService {
     }
 
     @Transactional
-    public Listing cancelListing(UUID listingId) {
+    public Listing cancelListing(UUID listingId, String playerId) {
         Listing listing = listings.lockById(listingId).orElseThrow(() -> new NotFoundException("listing " + listingId));
+        if (!listing.getSellerId().equals(playerId)) {
+            throw new ForbiddenException("only the seller can cancel this listing");
+        }
         Instant now = clock.instant();
         if (!listing.startCancelling("cancelled by seller", now, now.plus(properties.retryDelay(0)))) {
             throw new ConflictException("listing is " + listing.getStatus() + " and cannot be cancelled");
@@ -92,8 +95,11 @@ public class TradingService {
     }
 
     @Transactional
-    public BuyOrder cancelBuyOrder(UUID buyOrderId) {
+    public BuyOrder cancelBuyOrder(UUID buyOrderId, String playerId) {
         BuyOrder order = buyOrders.lockById(buyOrderId).orElseThrow(() -> new NotFoundException("buy order " + buyOrderId));
+        if (!order.getBuyerId().equals(playerId)) {
+            throw new ForbiddenException("only the buyer can cancel this buy order");
+        }
         Instant now = clock.instant();
         if (!order.startCancelling("cancelled by buyer", now, now.plus(properties.retryDelay(0)))) {
             throw new ConflictException("buy order is " + order.getStatus() + " and cannot be cancelled");

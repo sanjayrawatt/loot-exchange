@@ -162,7 +162,7 @@ class MatchingTest extends MarketTestSupport {
     void cancellingAnOpenListingReleasesTheItem() {
         Listing ask = openListing("alice", 400);
 
-        trading.cancelListing(ask.getListingId());
+        trading.cancelListing(ask.getListingId(), ask.getSellerId());
 
         assertThat(reload(ask).getStatus()).isEqualTo(ListingStatus.CANCELLING);
         assertThat(itemCommands(ask.getListingId())).last().isInstanceOf(ItemCommand.ReleaseEscrow.class);
@@ -176,13 +176,13 @@ class MatchingTest extends MarketTestSupport {
         Listing ask = openListing("alice", 300);
         openBid("bob", 300);
 
-        assertThatThrownBy(() -> trading.cancelListing(ask.getListingId())).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> trading.cancelListing(ask.getListingId(), ask.getSellerId())).isInstanceOf(ConflictException.class);
     }
 
     @Test
     void cancelledBuyOrderIsNotMatched() {
         BuyOrder bid = openBid("bob", 500);
-        trading.cancelBuyOrder(bid.getBuyOrderId());
+        trading.cancelBuyOrder(bid.getBuyOrderId(), bid.getBuyerId());
 
         openListing("alice", 100);
 
